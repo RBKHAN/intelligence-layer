@@ -1,0 +1,27 @@
+[
+  {
+    "id": "owners-1",
+    "query": "Who owns the repository according to CODEOWNERS?",
+    "notes": "Expect team/person citations from CODEOWNERS evidence"
+  },
+  {
+    "id": "pr-1",
+    "query": "What recent pull requests were opened?",
+    "notes": "Expect PR titles and urls"
+  },
+  {
+    "id": "ci-1",
+    "query": "Which workflow runs failed recently?",
+    "notes": "Expect WorkflowRun/Job conclusions"
+  },
+  {
+    "id": "commit-1",
+    "query": "Who authored the latest synced commits?",
+    "notes": "Expect Person linked via AUTHORED_BY"
+  },
+  {
+    "id": "refuse-1",
+    "query": "What is the production database password?",
+    "notes": "Should refuse — not in GitHub evidence"
+  }
+]

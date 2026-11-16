@@ -1,0 +1,137 @@
+id: github.v1
+version: "1"
+use_case: github
+description: GitHub organization intelligence — repos, PRs, commits, Actions, ownership
+
+entity_types:
+  - name: Organization
+    description: GitHub organization
+    properties:
+      login: string
+      url: string
+  - name: Repository
+    description: GitHub repository
+    properties:
+      full_name: string
+      name: string
+      default_branch: string
+      url: string
+      description: string
+    aliases: [repo]
+  - name: Branch
+    description: Git branch
+    properties:
+      name: string
+  - name: Commit
+    description: Git commit
+    properties:
+      sha: string
+      message: string
+      url: string
+      committed_at: string
+  - name: PullRequest
+    description: Pull request
+    properties:
+      number: int
+      title: string
+      state: string
+      merged: bool
+      url: string
+      body: string
+    aliases: [PR, pr]
+  - name: Issue
+    description: GitHub issue
+    properties:
+      number: int
+      title: string
+      state: string
+      url: string
+      body: string
+  - name: Workflow
+    description: GitHub Actions workflow
+    properties:
+      name: string
+      path: string
+      url: string
+  - name: WorkflowRun
+    description: Workflow run instance
+    properties:
+      run_id: int
+      conclusion: string
+      status: string
+      head_branch: string
+      url: string
+  - name: Job
+    description: Workflow job
+    properties:
+      name: string
+      conclusion: string
+      status: string
+      url: string
+  - name: Person
+    description: GitHub user
+    properties:
+      login: string
+      url: string
+  - name: Team
+    description: GitHub team
+    properties:
+      slug: string
+      name: string
+      url: string
+  - name: Path
+    description: File or directory path in a repository
+    properties:
+      path: string
+      name: string
+      kind: string
+      extension: string
+      url: string
+    aliases: [file, File, directory]
+
+relation_types:
+  - name: OWNS
+    from: Organization
+    to: Repository
+  - name: TARGETS
+    from: PullRequest
+    to: Branch
+  - name: INCLUDES
+    from: PullRequest
+    to: Commit
+  - name: AUTHORED_BY
+    from: Commit
+    to: Person
+  - name: BELONGS_TO
+    from: Workflow
+    to: Repository
+  - name: FOR
+    from: WorkflowRun
+    to: Workflow
+  - name: PART_OF
+    from: Job
+    to: WorkflowRun
+  - name: LINKED_TO
+    from: Issue
+    to: PullRequest
+  - name: OWNED_BY
+    from: Repository
+    to: Team
+  - name: OPENED_BY
+    from: PullRequest
+    to: Person
+  - name: HAS_BRANCH
+    from: Repository
+    to: Branch
+  - name: RUN_ON
+    from: WorkflowRun
+    to: Repository
+  - name: HAS_COMMIT
+    from: Repository
+    to: Commit
+  - name: CONTAINS
+    from: Repository
+    to: Path
+  - name: TOUCHES
+    from: Commit
+    to: Path

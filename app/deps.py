@@ -1,0 +1,113 @@
+from __future__ import annotations
+
+from functools import lru_cache
+
+from core.clients.github_pat import GitHubPatClient
+from core.clients.groq_llm import GroqLLMClient
+from core.clients.sentence_transformers_embedder import SentenceTransformersEmbedder
+from core.config import Settings, get_settings
+from core.ontology.loader import OntologyRegistry, get_ontology_registry
+from core.services.ask_service import AskService
+from core.services.sync_service import SyncService
+from core.stores.chroma_store import ChromaVectorStore
+from core.stores.neo4j_store import Neo4jGraphStore
+
+
+@lru_cache
+def get_graph_store() -> Neo4jGraphStore:
+    # Bust settings cache so .env edits are visible after process restart / deps reload
+    get_settings.cache_clear()
+    settings = get_settings()
+    return Neo4jGraphStore(
+        settings.neo4j_uri,
+        settings.neo4j_auth_user,
+        settings.neo4j_password,
+        database=settings.neo4j_database,
+    )
+
+
+def reset_graph_store() -> None:
+    """Close and drop cached Neo4j client (call after credential changes)."""
+    if get_graph_store.cache_info().currsize:
+        try:
+            get_graph_store().close()
+        except Exception:  # noqa: BLE001
+            pass
+    get_graph_store.cache_clear()
+    get_settings.cache_clear()
+
+
+@lru_cache
+def get_vector_store() -> ChromaVectorStore:
+    settings = get_settings()
+    return ChromaVectorStore(
+        settings.chroma_collection,
+        mode=settings.chroma_mode,
+        host=settings.chroma_host,
+        port=settings.chroma_port,
+        path=settings.chroma_path,
+    )
+
+
+@lru_cache
+def get_embedder() -> SentenceTransformersEmbedder:
+    settings = get_settings()
+    return SentenceTransformersEmbedder(settings.embedding_model)
+
+
+def make_groq_client(api_key: str | None = None) -> GroqLLMClient:
+    """Build a Groq client from a per-request key, falling back to GROQ_API_KEY."""
+    settings = get_settings()
+    key = (api_key or settings.groq_api_key or "").strip()
+    if not key:
+        raise ValueError(
+            "Groq API key required: set groq_api_key in the ask body, "
+            "send X-Groq-Api-Key header, or configure GROQ_API_KEY in the server .env"
+        )
+    return GroqLLMClient(key, settings.groq_model)
+
+
+@lru_cache
+def get_github_client() -> GitHubPatClient:
+    settings = get_settings()
+    if not settings.github_token:
+        raise RuntimeError("GITHUB_TOKEN is required")
+    return GitHubPatClient(settings.github_token)
+
+
+def get_sync_service() -> SyncService:
+    settings = get_settings()
+    account_type = settings.github_account_type.strip().lower()
+    if account_type not in {"user", "org"}:
+        raise RuntimeError("GITHUB_ACCOUNT_TYPE must be 'user' or 'org'")
+    return SyncService(
+        tenant_id=settings.tenant_id,
+        owner=settings.github_org,
+        account_type=account_type,  # type: ignore[arg-type]
+        default_since_days=settings.sync_since_days,
+        ontology_registry=get_ontology_registry(),
+        github=get_github_client(),
+        graph=get_graph_store(),
+        vectors=get_vector_store(),
+        embedder=get_embedder(),
+    )
+
+
+def get_ask_service() -> AskService:
+    settings = get_settings()
+    return AskService(
+        tenant_id=settings.tenant_id,
+        ontology_registry=get_ontology_registry(),
+        graph=get_graph_store(),
+        vectors=get_vector_store(),
+        embedder=get_embedder(),
+        llm_factory=make_groq_client,
+    )
+
+
+def get_registry() -> OntologyRegistry:
+    return get_ontology_registry()
+
+
+def get_app_settings() -> Settings:
+    return get_settings()

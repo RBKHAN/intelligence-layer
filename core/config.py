@@ -1,0 +1,41 @@
+from functools import lru_cache
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+    tenant_id: str = "default"
+    github_token: str = ""
+    # For personal accounts: set to your GitHub username. For orgs: org login.
+    github_org: str = ""
+    # "user" = personal account repos; "org" = organization repos
+    github_account_type: str = "user"
+    groq_api_key: str = ""
+    groq_model: str = "llama-3.3-70b-versatile"
+    embedding_model: str = "all-MiniLM-L6-v2"
+    neo4j_uri: str = "bolt://localhost:7687"
+    neo4j_user: str = "neo4j"
+    # Alias used by Aura downloadable .env files
+    neo4j_username: str | None = None
+    neo4j_password: str = "password"
+    neo4j_database: str = "neo4j"
+
+    @property
+    def neo4j_auth_user(self) -> str:
+        # Aura downloadable env uses NEO4J_USERNAME (sometimes instance id, sometimes neo4j)
+        return self.neo4j_username or self.neo4j_user or "neo4j"
+    # http = Chroma server (local docker-compose); persistent = embedded disk (HF Spaces)
+    chroma_mode: str = "http"
+    chroma_host: str = "localhost"
+    chroma_port: int = 8001
+    chroma_path: str = "./data/chroma"
+    chroma_collection: str = "evidence"
+    sync_since_days: int = 90
+    ontology_dir: str = "packs"
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

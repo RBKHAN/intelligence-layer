@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Intelligence Layer</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Literata:opsz,wght@7..72,500;7..72,700&family=Sora:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <div class="atmosphere" aria-hidden="true"></div>
+    <main class="shell">
+      <header class="brand">
+        <p class="brand-mark">Intelligence Layer</p>
+        <p class="brand-sub">GitHub context, retrieved — not dumped.</p>
+      </header>
+
+      <section class="panel ask-panel">
+        <label class="field-label" for="groqKey">Groq API key</label>
+        <input
+          id="groqKey"
+          class="input"
+          type="password"
+          autocomplete="off"
+          placeholder="gsk_… (stored only in this browser)"
+        />
+
+        <label class="field-label" for="question">Question</label>
+        <textarea
+          id="question"
+          class="textarea"
+          rows="4"
+          placeholder="e.g. What files exist in AI-Dietician-Server?"
+        ></textarea>
+
+        <div class="actions">
+          <button id="askBtn" class="btn" type="button">Answer</button>
+          <p id="status" class="status" aria-live="polite"></p>
+        </div>
+      </section>
+
+      <section class="panel answer-panel">
+        <div class="answer-header">
+          <h2 class="section-title">Answer</h2>
+          <div id="confidence" class="confidence" hidden>
+            <span class="confidence-label">Confidence</span>
+            <span id="confidenceValue" class="confidence-value">—</span>
+            <div class="confidence-track" aria-hidden="true">
+              <div id="confidenceFill" class="confidence-fill"></div>
+            </div>
+          </div>
+        </div>
+        <div id="answer" class="answer answer-md" data-empty="Ask a question to stream a grounded answer."></div>
+      </section>
+
+      <section class="panel citations-panel" id="citationsPanel" hidden>
+        <h2 class="section-title">Sources</h2>
+        <p class="citations-lead">Grounded in these synced GitHub snippets</p>
+        <div id="citations" class="citations"></div>
+      </section>
+
+      <section class="panel tokens-panel" id="tokensPanel" hidden>
+        <h2 class="section-title">Token optimization</h2>
+        <div class="token-grid">
+          <article class="token-card optimized">
+            <h3>Optimized context</h3>
+            <p class="token-total"><span id="optContext">—</span></p>
+          </article>
+          <article class="token-card native">
+            <h3>Native context</h3>
+            <p class="token-total"><span id="nativeContext">—</span></p>
+          </article>
+        </div>
+        <p class="token-savings" id="tokenSavings" hidden>
+          Saved <strong id="saved">—</strong> tokens
+          (<strong id="reduction">—</strong>)
+        </p>
+      </section>
+    </main>
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+    <script src="/static/app.js"></script>
+  </body>
+</html>

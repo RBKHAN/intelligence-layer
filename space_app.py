@@ -1,0 +1,140 @@
+"""Hugging Face Spaces entrypoint (Gradio SDK — free tier).
+
+Named `space_app.py` (not `app.py`) so it does not shadow the `app/` Python package.
+Local FastAPI UI remains at `uvicorn app.main:app`.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+
+import gradio as gr
+
+from app.deps import get_ask_service, get_settings, get_sync_service
+from core.models.api import AskRequest, SyncRequest
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger("intelligence-layer.space")
+
+# Spaces: prefer embedded Chroma unless the operator overrides.
+os.environ.setdefault("CHROMA_MODE", "persistent")
+os.environ.setdefault("CHROMA_PATH", "./data/chroma")
+get_settings.cache_clear()
+
+
+def _format_citations(response) -> str:
+    if not response.citations:
+        return "_No citations._"
+    lines: list[str] = []
+    for c in response.citations:
+        label = c.title or c.entity_id
+        head = f"- **{c.entity_type}**: {label}"
+        if c.url:
+            head += f" — [{c.url}]({c.url})"
+        lines.append(head)
+        if c.snippet:
+            lines.append(f"  - {c.snippet[:240]}")
+    return "\n".join(lines)
+
+
+def _format_tokens(response) -> str:
+    tokens = response.tokens
+    if not tokens or not tokens.optimization:
+        return "_No token data._"
+    opt = tokens.optimization
+    saved = opt.tokens_saved
+    pct = opt.reduction_pct
+    lines = [
+        f"**Optimized context:** {opt.optimized_context_tokens}",
+        f"**Native context:** {opt.naive_context_tokens}",
+    ]
+    if saved > 0 or pct > 0:
+        lines.append(f"**Saved:** {saved} tokens ({pct}%)")
+    if opt.note and tokens.source == "no-retrieval":
+        lines.append(f"_{opt.note}_")
+    return "\n".join(lines)
+
+
+def run_sync() -> str:
+    try:
+        result = get_sync_service().sync(SyncRequest())
+        return (
+            f"Synced **{result.repos_synced}** repos — "
+            f"{result.nodes_upserted} nodes, {result.edges_upserted} edges, "
+            f"{result.chunks_upserted} evidence chunks."
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("Sync failed")
+        return f"**Sync failed:** {exc}"
+
+
+def run_ask(question: str, groq_key: str) -> tuple[str, str, str, str]:
+    query = (question or "").strip()
+    if not query:
+        return "Enter a question.", "", "", ""
+    key = (groq_key or "").strip() or None
+    try:
+        response = get_ask_service().ask(
+            AskRequest(use_case="github", query=query, groq_api_key=key)
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("Ask failed")
+        return f"**Error:** {exc}", "", "", ""
+
+    confidence = f"{response.confidence:.0%}"
+    return (
+        response.answer,
+        confidence,
+        _format_citations(response),
+        _format_tokens(response),
+    )
+
+
+with gr.Blocks(title="Intelligence Layer") as demo:
+    gr.Markdown(
+        """
+# Intelligence Layer
+GitHub context, retrieved — not dumped.
+
+1. Click **Sync** once after the Space wakes (loads Neo4j Aura + local Chroma).
+2. Ask about synced repos (commits, files, ownership, CI).
+3. Paste a Groq key if the Space secret `GROQ_API_KEY` is not set.
+"""
+    )
+    with gr.Row():
+        sync_btn = gr.Button("Sync GitHub → graph + vectors", variant="secondary")
+        sync_status = gr.Markdown("_Not synced yet in this session._")
+    sync_btn.click(fn=run_sync, outputs=sync_status)
+
+    groq_key = gr.Textbox(
+        label="Groq API key (optional if Space secret is set)",
+        type="password",
+        placeholder="gsk_…",
+    )
+    question = gr.Textbox(
+        label="Question",
+        lines=2,
+        placeholder="What files exist in owner/repo?",
+    )
+    ask_btn = gr.Button("Ask", variant="primary")
+
+    answer = gr.Markdown(label="Answer")
+    confidence = gr.Textbox(label="Confidence", interactive=False)
+    citations = gr.Markdown(label="Citations")
+    tokens = gr.Markdown(label="Token optimization")
+
+    ask_btn.click(
+        fn=run_ask,
+        inputs=[question, groq_key],
+        outputs=[answer, confidence, citations, tokens],
+    )
+    question.submit(
+        fn=run_ask,
+        inputs=[question, groq_key],
+        outputs=[answer, confidence, citations, tokens],
+    )
+
+
+if __name__ == "__main__":
+    demo.launch()
