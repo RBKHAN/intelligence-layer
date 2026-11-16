@@ -13,6 +13,13 @@ from __future__ import annotations
 import logging
 import os
 
+# Must run before torch / sentence-transformers / gradio import on ZeroGPU Spaces.
+os.environ["CUDA_VISIBLE_DEVICES"] = ""
+os.environ.setdefault("TORCH_DEVICE", "cpu")
+os.environ.setdefault("GRADIO_SSR_MODE", "false")
+os.environ.setdefault("CHROMA_MODE", "persistent")
+os.environ.setdefault("CHROMA_PATH", "./data/chroma")
+
 import gradio as gr
 
 from app.deps import get_ask_service, get_settings, get_sync_service
@@ -21,12 +28,6 @@ from core.models.api import AskRequest, SyncRequest
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("intelligence-layer.space")
 
-# Gradio 5 SSR Node sidecar exits on Spaces and takes the app down.
-os.environ.setdefault("GRADIO_SSR_MODE", "false")
-
-# Spaces: prefer embedded Chroma unless the operator overrides.
-os.environ.setdefault("CHROMA_MODE", "persistent")
-os.environ.setdefault("CHROMA_PATH", "./data/chroma")
 get_settings.cache_clear()
 
 try:
