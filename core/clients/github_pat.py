@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import base64
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import httpx
@@ -85,7 +85,7 @@ class GitHubPatClient:
     def list_pull_requests(
         self, full_name: str, *, since_days: int, state: str = "all"
     ) -> list[dict[str, Any]]:
-        since = datetime.now(UTC) - timedelta(days=since_days)
+        since = datetime.now(timezone.utc) - timedelta(days=since_days)
         prs = self._paginate(
             f"/repos/{full_name}/pulls",
             {"state": state, "sort": "updated", "direction": "desc"},
@@ -107,7 +107,7 @@ class GitHubPatClient:
         self, full_name: str, *, since_days: int, limit: int = 50
     ) -> list[dict[str, Any]]:
         """Prefer commits in the since window; if none (old repos), fall back to latest."""
-        since = (datetime.now(UTC) - timedelta(days=since_days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        since = (datetime.now(timezone.utc) - timedelta(days=since_days)).strftime("%Y-%m-%dT%H:%M:%SZ")
         commits = self._paginate(
             f"/repos/{full_name}/commits",
             {"since": since},
@@ -189,7 +189,7 @@ class GitHubPatClient:
         return base64.b64decode(payload["content"]).decode("utf-8", errors="replace")
 
     def list_workflow_runs(self, full_name: str, *, since_days: int) -> list[dict[str, Any]]:
-        since = datetime.now(UTC) - timedelta(days=since_days)
+        since = datetime.now(timezone.utc) - timedelta(days=since_days)
         created = since.strftime("%Y-%m-%d")
         payload = self._get(
             f"/repos/{full_name}/actions/runs",
