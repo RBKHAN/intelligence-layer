@@ -2,14 +2,14 @@
 
 Named `space_app.py` (not `app.py`) so it does not shadow the `app/` Python package.
 Local FastAPI UI remains at `uvicorn app.main:app`.
+
+Use **CPU basic** hardware (not ZeroGPU) — this app does not need a GPU.
 """
 
 from __future__ import annotations
 
 import logging
 import os
-from collections.abc import Callable
-from typing import TypeVar
 
 import gradio as gr
 
@@ -26,20 +26,6 @@ os.environ.setdefault("GRADIO_SSR_MODE", "false")
 os.environ.setdefault("CHROMA_MODE", "persistent")
 os.environ.setdefault("CHROMA_PATH", "./data/chroma")
 get_settings.cache_clear()
-
-F = TypeVar("F", bound=Callable[..., object])
-
-try:
-    import spaces
-except ImportError:  # local / non-ZeroGPU
-    spaces = None  # type: ignore[assignment]
-
-
-def _maybe_gpu(fn: F) -> F:
-    """ZeroGPU Spaces require a @spaces.GPU handler; no-op elsewhere."""
-    if spaces is None:
-        return fn
-    return spaces.GPU(duration=120)(fn)  # type: ignore[no-any-return]
 
 
 def _format_citations(response) -> str:
@@ -75,7 +61,6 @@ def _format_tokens(response) -> str:
     return "\n".join(lines)
 
 
-@_maybe_gpu
 def run_sync() -> str:
     try:
         result = get_sync_service().sync(SyncRequest())
@@ -89,7 +74,6 @@ def run_sync() -> str:
         return f"**Sync failed:** {exc}"
 
 
-@_maybe_gpu
 def run_ask(question: str, groq_key: str) -> tuple[str, str, str, str]:
     query = (question or "").strip()
     if not query:
@@ -121,6 +105,8 @@ GitHub context, retrieved — not dumped.
 1. Click **Sync** once after the Space wakes (loads Neo4j Aura + local Chroma).
 2. Ask about synced repos (commits, files, ownership, CI).
 3. Paste a Groq key if the Space secret `GROQ_API_KEY` is not set.
+
+_Hardware: use **CPU basic** (not ZeroGPU)._
 """
     )
     with gr.Row():
