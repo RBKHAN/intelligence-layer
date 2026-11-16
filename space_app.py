@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import logging
 import os
+from collections.abc import Callable
+from typing import TypeVar
 
 import gradio as gr
 
@@ -17,10 +19,27 @@ from core.models.api import AskRequest, SyncRequest
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("intelligence-layer.space")
 
+# Gradio 5 SSR Node sidecar exits on Spaces and takes the app down.
+os.environ.setdefault("GRADIO_SSR_MODE", "false")
+
 # Spaces: prefer embedded Chroma unless the operator overrides.
 os.environ.setdefault("CHROMA_MODE", "persistent")
 os.environ.setdefault("CHROMA_PATH", "./data/chroma")
 get_settings.cache_clear()
+
+F = TypeVar("F", bound=Callable[..., object])
+
+try:
+    import spaces
+except ImportError:  # local / non-ZeroGPU
+    spaces = None  # type: ignore[assignment]
+
+
+def _maybe_gpu(fn: F) -> F:
+    """ZeroGPU Spaces require a @spaces.GPU handler; no-op elsewhere."""
+    if spaces is None:
+        return fn
+    return spaces.GPU(duration=120)(fn)  # type: ignore[no-any-return]
 
 
 def _format_citations(response) -> str:
@@ -56,6 +75,7 @@ def _format_tokens(response) -> str:
     return "\n".join(lines)
 
 
+@_maybe_gpu
 def run_sync() -> str:
     try:
         result = get_sync_service().sync(SyncRequest())
@@ -69,6 +89,7 @@ def run_sync() -> str:
         return f"**Sync failed:** {exc}"
 
 
+@_maybe_gpu
 def run_ask(question: str, groq_key: str) -> tuple[str, str, str, str]:
     query = (question or "").strip()
     if not query:
@@ -137,4 +158,9 @@ GitHub context, retrieved — not dumped.
 
 
 if __name__ == "__main__":
-    demo.launch()
+    # ssr_mode=False: Gradio 5 Node SSR sidecar stops on Spaces and kills the app.
+    demo.queue(default_concurrency_limit=2).launch(
+        server_name="0.0.0.0",
+        server_port=7860,
+        ssr_mode=False,
+    )
