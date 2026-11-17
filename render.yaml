@@ -3,6 +3,7 @@ services:
   - type: web
     name: intelligence-layer
     runtime: docker
+    dockerfilePath: ./Dockerfile.render
     plan: free
     healthCheckPath: /health
     envVars:
