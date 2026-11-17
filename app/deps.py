@@ -4,12 +4,12 @@ from functools import lru_cache
 
 from core.clients.github_pat import GitHubPatClient
 from core.clients.groq_llm import GroqLLMClient
-from core.clients.sentence_transformers_embedder import SentenceTransformersEmbedder
 from core.config import Settings, get_settings
 from core.ontology.loader import OntologyRegistry, get_ontology_registry
+from core.ports.embedder import Embedder
+from core.ports.vector import VectorStore
 from core.services.ask_service import AskService
 from core.services.sync_service import SyncService
-from core.ports.vector import VectorStore
 from core.stores.chroma_store import ChromaVectorStore
 from core.stores.neo4j_store import Neo4jGraphStore
 from core.stores.pinecone_store import PineconeVectorStore
@@ -64,9 +64,19 @@ def get_vector_store() -> VectorStore:
 
 
 @lru_cache
-def get_embedder() -> SentenceTransformersEmbedder:
+def get_embedder() -> Embedder:
     settings = get_settings()
-    return SentenceTransformersEmbedder(settings.embedding_model)
+    backend = (settings.embedding_backend or "fastembed").strip().lower()
+    model = settings.embedding_model
+    if backend in {"fastembed", "onnx"}:
+        from core.clients.fastembed_embedder import FastEmbedEmbedder
+
+        return FastEmbedEmbedder(model)
+    if backend in {"sentence-transformers", "st", "torch"}:
+        from core.clients.sentence_transformers_embedder import SentenceTransformersEmbedder
+
+        return SentenceTransformersEmbedder(model)
+    raise ValueError("EMBEDDING_BACKEND must be 'fastembed' or 'sentence-transformers'")
 
 
 def make_groq_client(api_key: str | None = None) -> GroqLLMClient:

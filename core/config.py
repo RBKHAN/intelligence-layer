@@ -14,6 +14,8 @@ class Settings(BaseSettings):
     github_account_type: str = "user"
     groq_api_key: str = ""
     groq_model: str = "llama-3.3-70b-versatile"
+    # fastembed = ONNX (Render free); sentence-transformers = local/torch
+    embedding_backend: str = "fastembed"
     embedding_model: str = "all-MiniLM-L6-v2"
     neo4j_uri: str = "bolt://localhost:7687"
     neo4j_user: str = "neo4j"

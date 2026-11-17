@@ -1,18 +1,15 @@
-# Blueprint: https://render.com/docs/blueprint-spec
-# Connect this repo in Render → New → Blueprint, or create a Web Service manually.
+# Render free Blueprint — Neo4j Aura + Pinecone; app uses fastembed (no torch)
 services:
   - type: web
     name: intelligence-layer
     runtime: docker
-    plan: starter
+    plan: free
     healthCheckPath: /health
     envVars:
       - key: VECTOR_BACKEND
         value: pinecone
-      - key: TORCH_DEVICE
-        value: cpu
-      - key: CUDA_VISIBLE_DEVICES
-        value: ""
+      - key: EMBEDDING_BACKEND
+        value: fastembed
       - key: EMBEDDING_MODEL
         value: all-MiniLM-L6-v2
       - key: PINECONE_DIMENSION
@@ -27,7 +24,8 @@ services:
         value: default
       - key: GITHUB_ACCOUNT_TYPE
         value: user
-      # Secrets — set in Render Dashboard (Environment)
+      - key: SYNC_SINCE_DAYS
+        value: "800"
       - key: GITHUB_TOKEN
         sync: false
       - key: GITHUB_ORG
@@ -48,5 +46,3 @@ services:
         sync: false
       - key: PINECONE_INDEX
         sync: false
-      - key: SYNC_SINCE_DAYS
-        value: "800"

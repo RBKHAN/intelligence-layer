@@ -52,49 +52,50 @@ uvicorn app.main:app --reload --port 8080
 
 Open the UI at [http://localhost:8080/](http://localhost:8080/) — question, streaming answer, and Native vs Optimized token totals.
 
-## Deploy on Render (API + UI)
+## Deploy on Render free (API + UI)
 
 Data stays in the cloud: **Neo4j Aura** + **Pinecone**. Render only runs FastAPI + the static UI.
 
+**Free tier (512MB):** the Docker image uses **fastembed** (ONNX), not PyTorch — torch will OOM on free.
+
 ### 1. Push this repo to GitHub/GitLab
 
-Render builds from a git remote. Commit `Dockerfile`, `render.yaml`, and app code (never commit `.env`).
+Commit `Dockerfile`, `requirements-render.txt`, `render.yaml` (never commit `.env`).
 
 ### 2. Create the Web Service
 
-**Option A — Blueprint:** Render Dashboard → **New** → **Blueprint** → select this repo (uses [`render.yaml`](render.yaml)).
+**Option A — Blueprint:** Render → **New** → **Blueprint** → this repo ([`render.yaml`](render.yaml), `plan: free`).
 
-**Option B — Manual:** **New** → **Web Service** → connect repo → **Docker** runtime → instance **Starter** (recommended; free 512MB often OOMs with sentence-transformers).
+**Option B — Manual:** **New** → **Web Service** → Docker → **Free** plan.
 
 ### 3. Environment variables
-
-Set these in Render → Environment (mark secrets as secret):
 
 | Key | Notes |
 |-----|--------|
 | `VECTOR_BACKEND` | `pinecone` |
-| `PINECONE_API_KEY` | from Pinecone console |
-| `PINECONE_INDEX` | e.g. `intelligence-layer` |
+| `EMBEDDING_BACKEND` | `fastembed` |
+| `EMBEDDING_MODEL` | `all-MiniLM-L6-v2` (384-d, same as Pinecone index) |
+| `PINECONE_API_KEY` / `PINECONE_INDEX` | Pinecone console |
 | `PINECONE_CLOUD` / `PINECONE_REGION` | e.g. `aws` / `us-east-1` |
 | `PINECONE_DIMENSION` | `384` |
-| `NEO4J_URI` | `neo4j+s://….databases.neo4j.io` (**`+s` on Linux/Render**, not `+ssc`) |
-| `NEO4J_USER` / `NEO4J_PASSWORD` / `NEO4J_DATABASE` | Aura creds |
+| `NEO4J_URI` | `neo4j+s://….databases.neo4j.io` (**`+s` on Render**, not `+ssc`) |
+| `NEO4J_USER` / `NEO4J_PASSWORD` / `NEO4J_DATABASE` | Aura |
 | `GITHUB_TOKEN` / `GITHUB_ORG` / `GITHUB_ACCOUNT_TYPE` | sync |
 | `GROQ_API_KEY` / `GROQ_MODEL` | optional if UI sends key |
-| `EMBEDDING_MODEL` | `all-MiniLM-L6-v2` |
 | `TENANT_ID` | `default` |
 | `SYNC_SINCE_DAYS` | e.g. `800` |
-| `TORCH_DEVICE` | `cpu` |
 
-Health check path: `/health`. Public UI: `https://<service>.onrender.com/`.
+Health check: `/health`. URL: `https://<service>.onrender.com/`.
+
+Free services **sleep** when idle — first request after sleep can take ~1 minute.
 
 ### 4. After first deploy
 
 1. Open the Render URL  
-2. `POST /v1/sync` (or add a sync control in the UI later) so Aura + Pinecone are filled  
-3. Ask questions in the UI  
+2. Sync once (`POST /v1/sync`) so Aura + Pinecone are filled  
+3. Ask in the UI  
 
-First build downloads the embedding model — several minutes.
+First boot downloads the ONNX embedding model into `/tmp`.
 
 ## API (local FastAPI)
 
