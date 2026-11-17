@@ -29,11 +29,13 @@ class SyncService:
         graph: GraphStore,
         vectors: VectorStore,
         embedder: Embedder,
+        default_repos: list[str] | None = None,
     ) -> None:
         self._tenant_id = tenant_id
         self._owner = owner
         self._account_type = account_type
         self._default_since_days = default_since_days
+        self._default_repos = default_repos
         self._ontology_registry = ontology_registry
         self._github = github
         self._graph = graph
@@ -50,6 +52,10 @@ class SyncService:
         if not owner:
             raise ValueError("GITHUB_ORG (owner login) is required")
 
+        repos = request.repos if request.repos else self._default_repos
+        if repos:
+            logger.info("Sync scoped to repos: %s", repos)
+
         connector = GitHubConnector(
             self._github,
             ontology,
@@ -57,7 +63,7 @@ class SyncService:
             owner,
             account_type=self._account_type,
         )
-        payload = connector.fetch_payload(repos=request.repos, since_days=since_days)
+        payload = connector.fetch_payload(repos=repos, since_days=since_days)
 
         nodes = self._graph.upsert_nodes(self._tenant_id, payload.nodes)
         edges = self._graph.upsert_edges(self._tenant_id, payload.edges)

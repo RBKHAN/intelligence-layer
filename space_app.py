@@ -74,11 +74,13 @@ def _format_tokens(response) -> str:
 
 
 def run_sync() -> str:
-    """CPU path — does not use ZeroGPU quota."""
+    """CPU path — sync uses GITHUB_REPOS from Space secrets / env (not user input)."""
     try:
+        settings = get_settings()
+        scope = ", ".join(settings.github_repos_list or []) or "all repos"
         result = get_sync_service().sync(SyncRequest())
         return (
-            f"Synced **{result.repos_synced}** repos — "
+            f"Synced **{result.repos_synced}** repos ({scope}) — "
             f"{result.nodes_upserted} nodes, {result.edges_upserted} edges, "
             f"{result.chunks_upserted} evidence chunks."
         )
@@ -125,11 +127,8 @@ with gr.Blocks(title="Intelligence Layer") as demo:
 # Intelligence Layer
 GitHub context, retrieved — not dumped.
 
-1. Click **Sync** once after the Space wakes (writes to **Neo4j Aura** + **Pinecone**).
-2. Ask about synced repos (commits, files, ownership, CI).
-3. Paste a Groq key if the Space secret `GROQ_API_KEY` is not set.
-
-Require Space secrets: `PINECONE_API_KEY`, `PINECONE_INDEX`, Neo4j, GitHub (and optional Groq).
+1. Click **Sync** (ingests the repo configured by `GITHUB_REPOS` into Aura + Pinecone).
+2. Ask about that synced repo. Paste a Groq key if `GROQ_API_KEY` is not a Space secret.
 """
     )
     with gr.Row():

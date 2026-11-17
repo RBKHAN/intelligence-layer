@@ -12,6 +12,8 @@ class Settings(BaseSettings):
     github_org: str = ""
     # "user" = personal account repos; "org" = organization repos
     github_account_type: str = "user"
+    # Comma-separated full names (owner/repo). If set, Sync only ingests these.
+    github_repos: str = ""
     groq_api_key: str = ""
     groq_model: str = "llama-3.3-70b-versatile"
     # fastembed = ONNX (Render free); sentence-transformers = local/torch
@@ -28,6 +30,14 @@ class Settings(BaseSettings):
     def neo4j_auth_user(self) -> str:
         # Aura downloadable env uses NEO4J_USERNAME (sometimes instance id, sometimes neo4j)
         return self.neo4j_username or self.neo4j_user or "neo4j"
+
+    @property
+    def github_repos_list(self) -> list[str] | None:
+        raw = (self.github_repos or "").strip()
+        if not raw:
+            return None
+        parts = [p.strip() for p in raw.replace("\n", ",").split(",") if p.strip()]
+        return parts or None
     # chroma | pinecone — pinecone for cloud deploy (Neo4j Aura + Pinecone)
     vector_backend: str = "chroma"
     # http = Chroma server (local docker-compose); persistent = embedded disk

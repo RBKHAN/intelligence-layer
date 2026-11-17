@@ -109,6 +109,7 @@ def get_sync_service() -> SyncService:
         owner=settings.github_org,
         account_type=account_type,  # type: ignore[arg-type]
         default_since_days=settings.sync_since_days,
+        default_repos=settings.github_repos_list,
         ontology_registry=get_ontology_registry(),
         github=get_github_client(),
         graph=get_graph_store(),
