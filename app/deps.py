@@ -9,8 +9,10 @@ from core.config import Settings, get_settings
 from core.ontology.loader import OntologyRegistry, get_ontology_registry
 from core.services.ask_service import AskService
 from core.services.sync_service import SyncService
+from core.ports.vector import VectorStore
 from core.stores.chroma_store import ChromaVectorStore
 from core.stores.neo4j_store import Neo4jGraphStore
+from core.stores.pinecone_store import PineconeVectorStore
 
 
 @lru_cache
@@ -38,15 +40,27 @@ def reset_graph_store() -> None:
 
 
 @lru_cache
-def get_vector_store() -> ChromaVectorStore:
+def get_vector_store() -> VectorStore:
     settings = get_settings()
-    return ChromaVectorStore(
-        settings.chroma_collection,
-        mode=settings.chroma_mode,
-        host=settings.chroma_host,
-        port=settings.chroma_port,
-        path=settings.chroma_path,
-    )
+    backend = (settings.vector_backend or "chroma").strip().lower()
+    if backend == "pinecone":
+        return PineconeVectorStore(
+            api_key=settings.pinecone_api_key,
+            index_name=settings.pinecone_index,
+            dimension=settings.pinecone_dimension,
+            cloud=settings.pinecone_cloud,
+            region=settings.pinecone_region,
+            create_if_missing=settings.pinecone_create_index,
+        )
+    if backend == "chroma":
+        return ChromaVectorStore(
+            settings.chroma_collection,
+            mode=settings.chroma_mode,
+            host=settings.chroma_host,
+            port=settings.chroma_port,
+            path=settings.chroma_path,
+        )
+    raise ValueError("VECTOR_BACKEND must be 'chroma' or 'pinecone'")
 
 
 @lru_cache

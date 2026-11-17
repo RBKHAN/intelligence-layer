@@ -17,6 +17,8 @@ import os
 os.environ["CUDA_VISIBLE_DEVICES"] = ""
 os.environ.setdefault("TORCH_DEVICE", "cpu")
 os.environ.setdefault("GRADIO_SSR_MODE", "false")
+# Prefer Pinecone when configured; otherwise embedded Chroma for older Spaces.
+os.environ.setdefault("VECTOR_BACKEND", "pinecone")
 os.environ.setdefault("CHROMA_MODE", "persistent")
 os.environ.setdefault("CHROMA_PATH", "./data/chroma")
 

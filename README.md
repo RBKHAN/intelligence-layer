@@ -15,22 +15,22 @@ Modular, read-only intelligence layer. MVP use case: **GitHub** — sync org con
 
 ## Stack
 
-- FastAPI (local) / Gradio (Hugging Face Space demo)
-- Neo4j (knowledge graph — Aura for cloud)
-- Chroma (vector evidence — HTTP locally, persistent disk on Spaces)
+- FastAPI + static UI (deployed on **Render**)
+- Neo4j Aura (knowledge graph — cloud)
+- Pinecone (vector evidence — cloud)
+- Chroma optional for local-only fallback
 - sentence-transformers (`all-MiniLM-L6-v2`) for embeddings
 - Groq for chat completions
 - GitHub Personal Access Token (read-only sync)
-- Personal accounts supported via `GITHUB_ACCOUNT_TYPE=user`
 
 ## Layout
 
 ```text
-space_app.py         Gradio entrypoint for Hugging Face Spaces
-app/                 FastAPI routes + DI + static UI
-core/                ports, stores, clients, services, ontology registry
-packs/github/        github.v1 ontology, connector, mapper, recipes, prompts
-tests/unit/          fakes-based unit tests
+Dockerfile / render.yaml   Render deploy (API + UI)
+app/                       FastAPI routes + DI + static UI
+core/                      ports, stores, clients, services, ontology registry
+packs/github/              github.v1 ontology, connector, mapper, recipes, prompts
+tests/unit/                fakes-based unit tests
 ```
 
 Ontology is **registry-based** (not runtime). Adding another use case later means a new pack under `packs/` plus registry YAML — core sync/ask stay the same.
@@ -52,68 +52,49 @@ uvicorn app.main:app --reload --port 8080
 
 Open the UI at [http://localhost:8080/](http://localhost:8080/) — question, streaming answer, and Native vs Optimized token totals.
 
-## Deploy (free public demo — Hugging Face Gradio Space)
+## Deploy on Render (API + UI)
 
-Docker Spaces are paid; use a **Gradio** Space instead.
+Data stays in the cloud: **Neo4j Aura** + **Pinecone**. Render only runs FastAPI + the static UI.
 
-### 1. Create the Space
+### 1. Push this repo to GitHub/GitLab
 
-1. Sign in at [huggingface.co](https://huggingface.co)
-2. **New Space** → name it (e.g. `intelligence-layer`)
-3. SDK: **Gradio** (not Docker)
-4. Visibility: **Public**
-5. Hardware: free CPU is fine
+Render builds from a git remote. Commit `Dockerfile`, `render.yaml`, and app code (never commit `.env`).
 
-### 2. Add Space secrets
+### 2. Create the Web Service
 
-Space → **Settings** → **Variables and secrets** → add as **secrets**:
+**Option A — Blueprint:** Render Dashboard → **New** → **Blueprint** → select this repo (uses [`render.yaml`](render.yaml)).
 
-| Secret | Example / notes |
-|--------|-----------------|
-| `GITHUB_TOKEN` | classic PAT with repo read |
-| `GITHUB_ORG` | your GitHub username (personal) |
-| `GITHUB_ACCOUNT_TYPE` | `user` |
-| `NEO4J_URI` | `neo4j+s://YOUR_ID.databases.neo4j.io` (use `+s` on Linux/Spaces) |
-| `NEO4J_USER` | Aura username (often instance id) |
-| `NEO4J_PASSWORD` | Aura password |
-| `NEO4J_DATABASE` | Aura database name |
-| `GROQ_API_KEY` | optional; UI can still paste a key |
-| `GROQ_MODEL` | e.g. `llama-3.3-70b-versatile` |
-| `CHROMA_MODE` | `persistent` |
-| `CHROMA_PATH` | `./data/chroma` |
+**Option B — Manual:** **New** → **Web Service** → connect repo → **Docker** runtime → instance **Starter** (recommended; free 512MB often OOMs with sentence-transformers).
+
+### 3. Environment variables
+
+Set these in Render → Environment (mark secrets as secret):
+
+| Key | Notes |
+|-----|--------|
+| `VECTOR_BACKEND` | `pinecone` |
+| `PINECONE_API_KEY` | from Pinecone console |
+| `PINECONE_INDEX` | e.g. `intelligence-layer` |
+| `PINECONE_CLOUD` / `PINECONE_REGION` | e.g. `aws` / `us-east-1` |
+| `PINECONE_DIMENSION` | `384` |
+| `NEO4J_URI` | `neo4j+s://….databases.neo4j.io` (**`+s` on Linux/Render**, not `+ssc`) |
+| `NEO4J_USER` / `NEO4J_PASSWORD` / `NEO4J_DATABASE` | Aura creds |
+| `GITHUB_TOKEN` / `GITHUB_ORG` / `GITHUB_ACCOUNT_TYPE` | sync |
+| `GROQ_API_KEY` / `GROQ_MODEL` | optional if UI sends key |
 | `EMBEDDING_MODEL` | `all-MiniLM-L6-v2` |
 | `TENANT_ID` | `default` |
-| `SYNC_SINCE_DAYS` | `800` |
+| `SYNC_SINCE_DAYS` | e.g. `800` |
+| `TORCH_DEVICE` | `cpu` |
 
-Rotate any keys that were ever pasted into chat or committed.
+Health check path: `/health`. Public UI: `https://<service>.onrender.com/`.
 
-### 3. Push this repo to the Space
+### 4. After first deploy
 
-```bash
-# from the project root (after committing your changes)
-git remote add space https://huggingface.co/spaces/<YOUR_HF_USERNAME>/<SPACE_NAME>
-git push space main
-```
+1. Open the Render URL  
+2. `POST /v1/sync` (or add a sync control in the UI later) so Aura + Pinecone are filled  
+3. Ask questions in the UI  
 
-If the Space default branch is `master`, push to that instead. You may need a [HF access token](https://huggingface.co/settings/tokens) with write access as the git password.
-
-First build downloads `sentence-transformers` weights — can take several minutes.
-
-### 4. Use the demo
-
-1. Open `https://huggingface.co/spaces/<YOUR_HF_USERNAME>/<SPACE_NAME>`
-2. Wait until the Space is **Running**
-3. Click **Sync GitHub → graph + vectors** once (fills Aura + local Chroma)
-4. Ask a GitHub question; compare Optimized vs Native context tokens
-
-Cold starts: free Spaces sleep when idle. After wake, click **Sync** again if Chroma disk was empty.
-
-### Optional: try Gradio locally
-
-```bash
-# with CHROMA_MODE=persistent in .env (or leave defaults set by space_app)
-python space_app.py
-```
+First build downloads the embedding model — several minutes.
 
 ## API (local FastAPI)
 
@@ -148,4 +129,4 @@ Every `/v1/ask` response includes a `tokens` object. The UI shows **Optimized co
 - Single-tenant via `TENANT_ID`; every Neo4j node/edge and Chroma metadata includes `tenant_id`.
 - Sync is idempotent (`MERGE` / stable chunk ids).
 - No GitHub write operations in this MVP.
-- Local: `CHROMA_MODE=http` + `docker compose` Chroma. Spaces: `CHROMA_MODE=persistent`.
+- Vectors: set `VECTOR_BACKEND=pinecone` with `PINECONE_API_KEY` + `PINECONE_INDEX` for cloud (recommended with Aura). Local fallback: `VECTOR_BACKEND=chroma` + `docker compose` Chroma.

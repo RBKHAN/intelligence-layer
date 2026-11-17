@@ -26,12 +26,21 @@ class Settings(BaseSettings):
     def neo4j_auth_user(self) -> str:
         # Aura downloadable env uses NEO4J_USERNAME (sometimes instance id, sometimes neo4j)
         return self.neo4j_username or self.neo4j_user or "neo4j"
-    # http = Chroma server (local docker-compose); persistent = embedded disk (HF Spaces)
+    # chroma | pinecone — pinecone for cloud deploy (Neo4j Aura + Pinecone)
+    vector_backend: str = "chroma"
+    # http = Chroma server (local docker-compose); persistent = embedded disk
     chroma_mode: str = "http"
     chroma_host: str = "localhost"
     chroma_port: int = 8001
     chroma_path: str = "./data/chroma"
     chroma_collection: str = "evidence"
+    # Pinecone (all-MiniLM-L6-v2 => 384 dims, cosine)
+    pinecone_api_key: str = ""
+    pinecone_index: str = "intelligence-layer"
+    pinecone_cloud: str = "aws"
+    pinecone_region: str = "us-east-1"
+    pinecone_dimension: int = 384
+    pinecone_create_index: bool = True
     sync_since_days: int = 90
     ontology_dir: str = "packs"
 
