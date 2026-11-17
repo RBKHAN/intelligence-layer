@@ -25,7 +25,7 @@ Modular, read-only intelligence layer. MVP use case: **GitHub** — sync into Ne
 ## Layout
 
 ```text
-Dockerfile / render.yaml   Render deploy (API + UI)
+Dockerfile.render / render.yaml   optional Render deploy (API + UI)
 app/                       FastAPI routes + DI + static UI
 core/                      ports, stores, clients, services, ontology registry
 packs/github/              github.v1 ontology, connector, mapper, recipes, prompts
@@ -85,7 +85,7 @@ Data stays in the cloud: **Neo4j Aura** + **Pinecone**. Render only runs FastAPI
 
 ### 1. Push this repo to GitHub/GitLab
 
-Commit `Dockerfile`, `requirements-render.txt`, `render.yaml` (never commit `.env`).
+Commit `Dockerfile.render`, `requirements-render.txt`, `render.yaml` (never commit `.env`). Root must not contain `Dockerfile` or HF Gradio Spaces will build Docker and miss `space_app.py`.
 
 ### 2. Create the Web Service
 
