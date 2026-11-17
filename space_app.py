@@ -17,10 +17,12 @@ import os
 os.environ["CUDA_VISIBLE_DEVICES"] = ""
 os.environ.setdefault("TORCH_DEVICE", "cpu")
 os.environ.setdefault("GRADIO_SSR_MODE", "false")
-# Prefer Pinecone when configured; otherwise embedded Chroma for older Spaces.
+# Cloud vectors + light ONNX embeddings (fits ZeroGPU CPU path).
 os.environ.setdefault("VECTOR_BACKEND", "pinecone")
-os.environ.setdefault("CHROMA_MODE", "persistent")
-os.environ.setdefault("CHROMA_PATH", "./data/chroma")
+os.environ.setdefault("EMBEDDING_BACKEND", "fastembed")
+os.environ.setdefault("EMBEDDING_MODEL", "all-MiniLM-L6-v2")
+os.environ.setdefault("PINECONE_DIMENSION", "384")
+os.environ.setdefault("PINECONE_CREATE_INDEX", "true")
 
 import gradio as gr
 
@@ -123,9 +125,11 @@ with gr.Blocks(title="Intelligence Layer") as demo:
 # Intelligence Layer
 GitHub context, retrieved — not dumped.
 
-1. Click **Sync** once after the Space wakes (loads Neo4j Aura + local Chroma).
+1. Click **Sync** once after the Space wakes (writes to **Neo4j Aura** + **Pinecone**).
 2. Ask about synced repos (commits, files, ownership, CI).
 3. Paste a Groq key if the Space secret `GROQ_API_KEY` is not set.
+
+Require Space secrets: `PINECONE_API_KEY`, `PINECONE_INDEX`, Neo4j, GitHub (and optional Groq).
 """
     )
     with gr.Row():

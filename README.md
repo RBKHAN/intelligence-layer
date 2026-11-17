@@ -11,15 +11,14 @@ pinned: false
 
 # Intelligence Layer (GitHub MVP)
 
-Modular, read-only intelligence layer. MVP use case: **GitHub** — sync org context into Neo4j + Chroma, answer questions with Groq, grounded by citations.
+Modular, read-only intelligence layer. MVP use case: **GitHub** — sync into Neo4j Aura + Pinecone, answer with Groq, grounded by citations.
 
 ## Stack
 
-- FastAPI + static UI (deployed on **Render**)
+- FastAPI + static UI (local) / Gradio on **Hugging Face Spaces** (public demo)
 - Neo4j Aura (knowledge graph — cloud)
 - Pinecone (vector evidence — cloud)
-- Chroma optional for local-only fallback
-- sentence-transformers (`all-MiniLM-L6-v2`) for embeddings
+- fastembed ONNX embeddings (384-d MiniLM)
 - Groq for chat completions
 - GitHub Personal Access Token (read-only sync)
 
@@ -51,6 +50,32 @@ uvicorn app.main:app --reload --port 8080
 ```
 
 Open the UI at [http://localhost:8080/](http://localhost:8080/) — question, streaming answer, and Native vs Optimized token totals.
+
+## Deploy on Hugging Face Spaces (Gradio + Pinecone)
+
+Public demo Space uses **Neo4j Aura + Pinecone** (no Chroma on the Space).
+
+### Space secrets
+
+| Secret | Notes |
+|--------|--------|
+| `VECTOR_BACKEND` | `pinecone` |
+| `EMBEDDING_BACKEND` | `fastembed` |
+| `PINECONE_API_KEY` | Pinecone console |
+| `PINECONE_INDEX` | e.g. `intelligence-layer` |
+| `PINECONE_CLOUD` / `PINECONE_REGION` | e.g. `aws` / `us-east-1` |
+| `PINECONE_DIMENSION` | `384` |
+| `NEO4J_URI` | `neo4j+s://….databases.neo4j.io` |
+| `NEO4J_USER` / `NEO4J_PASSWORD` / `NEO4J_DATABASE` | Aura |
+| `GITHUB_TOKEN` / `GITHUB_ORG` / `GITHUB_ACCOUNT_TYPE` | sync |
+| `GROQ_API_KEY` / `GROQ_MODEL` | optional if UI pastes key |
+| `TENANT_ID` / `SYNC_SINCE_DAYS` | e.g. `default` / `800` |
+
+After deploy: open the Space → **Sync** once → ask.
+
+```bash
+git push space main:main
+```
 
 ## Deploy on Render free (API + UI)
 
