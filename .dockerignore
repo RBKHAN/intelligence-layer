@@ -18,4 +18,7 @@ agent-transcripts
 tests
 *.md
 !README.md
-space_app.py
+Dockerfile.render
+deploy.dockerignore
+render.yaml
+requirements-render.txt
