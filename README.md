@@ -161,6 +161,7 @@ Added a dedicated optimization, ingestion, and guardrail layer under `core/` to 
 - **Prompt-Injection & PII Guardrail (`core/security.py`, `ask_service.py`):** Blocks prompt-injection and delimiter attacks before retrieval (0 DB / 0 LLM tokens) and redacts PII and API keys on both input and output.
 - **Deduplicated Prompt Packer (`core/optimization/prompt_packer.py`):** Added canonical entity deduplication and similarity-threshold chunk pruning (ready for Step 2 prompt integration).
 - **Lazy Chroma Import (`app/deps.py`):** Moved `ChromaVectorStore` import inside the `chroma` branch so cloud deployments using Pinecone + `requirements-render.txt` do not require `chromadb`.
+- **Deduplicated Prompt Packer & Similarity Pruning (`core/optimization/prompt_packer.py`, `packs/github/prompts.py`, `core/stores/`):** Preserved cosine similarity scores from Pinecone and Chroma on `EvidenceChunk`, replaced the old multi-section prompt builder with canonical entity deduplication, and pruned low-relevance chunks (`score < 0.35`) within hard `tiktoken` section budgets.
 
 ## Notes
 
