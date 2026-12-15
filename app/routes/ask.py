@@ -6,6 +6,7 @@ from fastapi.responses import StreamingResponse
 from app.deps import get_ask_service
 from core.models.api import AskRequest, AskResponse
 from core.services.ask_service import AskService
+from app.deps import get_ask_service, get_semantic_cache
 
 router = APIRouter(tags=["ask"])
 
@@ -52,3 +53,7 @@ def ask_stream(
             "X-Accel-Buffering": "no",
         },
     )
+
+@router.get("/cache/stats")
+def cache_stats() -> dict:
+    return get_semantic_cache().stats()

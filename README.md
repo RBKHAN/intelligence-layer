@@ -126,6 +126,7 @@ First boot downloads the ONNX embedding model into `/tmp`.
 
 - `GET /health`
 - `GET /v1/ontologies/github`
+- `GET /v1/cache/stats`
 - `POST /v1/sync` — body optional `{ "repos": ["org/repo"], "since_days": 90 }`
 - `POST /v1/ask` — `{ "use_case": "github", "query": "...", "groq_api_key": "gsk_..." }`  
   (or header `X-Groq-Api-Key`; falls back to server `GROQ_API_KEY`)
@@ -149,6 +150,17 @@ pytest tests/unit -q
 Every `/v1/ask` response includes a `tokens` object. The UI shows **Optimized context** vs **Native context** and tokens saved.
 
 `optimization` compares **production caps** (4 chunks, compact props, path limits) against dumping the **same retrieved set** without those caps — so you can show graph+hybrid retrieve is not “send the whole repo.”
+
+## Token Optimization & Security Layer (Step 1-Changes)
+
+Added a dedicated optimization, ingestion, and guardrail layer under `core/` to reduce LLM token waste and harden `/v1/ask`:
+
+- **Real BPE Token Counter (`core/tokens.py`):** Replaced the `len // 4` heuristic with `tiktoken` (`cl100k_base`, with offline fallback) and a per-section `TokenBudget` allocator so context limits and token-savings numbers are accurate on code, JSON, and file paths.
+- **Structure-Aware Recursive Chunking (`core/ingestion/chunker.py`, `packs/github/mapper.py`):** Replaced zero-overlap fixed-character slicing with Markdown-header + recursive boundary splitting (15% overlap, `[File | Section]` metadata prefix) and removed lockfiles (`package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`) from `IMPORTANT_FILES` to keep noisy dependency hashes out of the vector store.
+- **Two-Tier L1 + L2 Semantic Cache (`core/optimization/cache.py`, `app/deps.py`, `ask_service.py`, `sync_service.py`):** Checks normalized exact-hash matches (L1) and `FastEmbed` cosine-similarity matches ≥ 0.92 (L2) before hitting Neo4j, Pinecone, or Groq — serving repeated or paraphrased queries at 0 LLM tokens, with 30-minute TTL and automatic tenant invalidation on `POST /v1/sync`. Live stats are exposed at `GET /v1/cache/stats`.
+- **Prompt-Injection & PII Guardrail (`core/security.py`, `ask_service.py`):** Blocks prompt-injection and delimiter attacks before retrieval (0 DB / 0 LLM tokens) and redacts PII and API keys on both input and output.
+- **Deduplicated Prompt Packer (`core/optimization/prompt_packer.py`):** Added canonical entity deduplication and similarity-threshold chunk pruning (ready for Step 2 prompt integration).
+- **Lazy Chroma Import (`app/deps.py`):** Moved `ChromaVectorStore` import inside the `chroma` branch so cloud deployments using Pinecone + `requirements-render.txt` do not require `chromadb`.
 
 ## Notes
 

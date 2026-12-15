@@ -11,6 +11,9 @@ from core.models.api import (
     TokenBreakdown,
     TokenOptimization,
 )
+from core.optimization.cache import SemanticCache
+from core.ports import llm
+from core.security import SecurityGuardrail
 from core.models.graph import EvidenceChunk, GraphNode
 from core.ontology.loader import OntologyRegistry
 from core.ports.embedder import Embedder
@@ -35,6 +38,8 @@ class AskService:
         vectors: VectorStore,
         embedder: Embedder,
         llm: LLMClient | None = None,
+        cache: SemanticCache | None = None,
+        guardrail: SecurityGuardrail | None = None,
         llm_factory: LLMFactory | None = None,
     ) -> None:
         if llm is None and llm_factory is None:
@@ -44,6 +49,8 @@ class AskService:
         self._graph = graph
         self._vectors = vectors
         self._embedder = embedder
+        self._cache = cache
+        self._guardrail = guardrail
         self._llm = llm
         self._llm_factory = llm_factory
 
@@ -59,14 +66,24 @@ class AskService:
         linked: list[GraphNode] = prepared["linked"]
 
         answer, provider_usage = llm.complete(bundle.system, bundle.user)
+        if self._guardrail is not None:
+            answer = self._guardrail.inspect_output(answer).sanitized_text
         tokens = self._build_token_breakdown(bundle, provider_usage)
-        return AskResponse(
+        response = AskResponse(
             answer=answer,
             citations=self._citations_from_evidence(evidence),
             confidence=self._confidence(evidence, linked),
             graph_path=graph_paths[:10],
             tokens=tokens,
         )
+        if self._cache is not None:
+            self._cache.set(
+                self._tenant_id,
+                prepared["clean_query"],
+                response.model_dump(),
+                tokens_used=tokens.total_tokens,
+            )
+        return response
 
     def ask_stream(self, request: AskRequest) -> Iterator[dict[str, Any]]:
         """Yield SSE-friendly dict events: token | error | done."""
@@ -114,27 +131,61 @@ class AskService:
             return
 
         answer = "".join(parts)
+        if self._guardrail is not None:
+            answer = self._guardrail.inspect_output(answer).sanitized_text
         tokens = self._build_token_breakdown(bundle, provider_usage)
+        citations = self._citations_from_evidence(evidence)
+        confidence = self._confidence(evidence, linked)
+        response = AskResponse(
+            answer=answer,
+            citations=citations,
+            confidence=confidence,
+            graph_path=graph_paths[:10],
+            tokens=tokens,
+        )
+        if self._cache is not None:
+            self._cache.set(
+                self._tenant_id,
+                prepared["clean_query"],
+                response.model_dump(),
+                tokens_used=tokens.total_tokens,
+            )
         yield {
             "type": "done",
-            "answer": answer,
-            "citations": [c.model_dump() for c in self._citations_from_evidence(evidence)],
-            "confidence": self._confidence(evidence, linked),
-            "graph_path": graph_paths[:10],
+            "answer": response.answer,
+            "citations": [c.model_dump() for c in response.citations],
+            "confidence": response.confidence,
+            "graph_path": response.graph_path,
             "tokens": tokens.model_dump(),
         }
 
     def _prepare(self, request: AskRequest) -> dict[str, Any]:
         if request.use_case != "github":
             raise ValueError(f"Unsupported use_case '{request.use_case}'. MVP supports 'github' only.")
+        
+        query = request.query
+        if self._guardrail is not None:
+            sec = self._guardrail.inspect_input(query)
+            if not sec.allowed:
+                blocked = AskResponse(
+                    answer="## Request blocked\n\nYour query triggered a security guardrail and was not processed.",
+                    confidence=0.0,
+                )
+                return {"empty": True, "response": blocked}
+            query = sec.sanitized_text
 
+        if self._cache is not None:
+            cached = self._cache.get(self._tenant_id, query)
+            if cached.hit and cached.payload:
+                return {"empty": True, "response": AskResponse.model_validate(cached.payload)}
+            
         # Greetings / meta chat: skip graph + vector retrieval entirely
-        if not needs_retrieval(request.query):
-            return {"empty": True, "response": self._chitchat_response(request.query)}
+        if not needs_retrieval(query):
+            return {"empty": True, "response": self._chitchat_response(query)}
 
         self._ontology_registry.load(request.use_case)
 
-        linked = link_entities(self._tenant_id, request.query, self._graph)
+        linked = link_entities(self._tenant_id, query, self._graph)
         graph_nodes: list[GraphNode] = []
         graph_paths: list[str] = []
         seen_nodes: set[tuple[str, str]] = set()
@@ -157,7 +208,7 @@ class AskService:
         entity_ids = list(
             {n.entity_id for n in graph_nodes} | {n.entity_id for n in linked}
         )
-        query_embedding = self._embedder.embed_query(request.query)
+        query_embedding = self._embedder.embed_query(query)
         evidence = self._vectors.query(
             self._tenant_id,
             query_embedding,
@@ -207,19 +258,19 @@ class AskService:
                 confidence=0.0,
                 graph_path=[],
                 tokens=TokenBreakdown(
-                    query_tokens=estimate_tokens(request.query),
+                    query_tokens=estimate_tokens(query),
                     context_tokens=0,
                     system_tokens=0,
                     input_tokens=0,
                     output_tokens=0,
-                    total_tokens=estimate_tokens(request.query),
+                    total_tokens=estimate_tokens(query),
                     source="estimate",
                 ),
             )
             return {"empty": True, "response": empty}
 
         bundle = build_ask_prompts(
-            request.query,
+            query,
             linked=linked,
             graph_nodes=graph_nodes,
             graph_paths=graph_paths,
@@ -228,6 +279,7 @@ class AskService:
         return {
             "empty": False,
             "bundle": bundle,
+            "clean_query": query,
             "evidence": evidence,
             "graph_paths": graph_paths,
             "linked": linked,

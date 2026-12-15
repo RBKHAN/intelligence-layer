@@ -9,6 +9,7 @@ from core.ports.embedder import Embedder
 from core.ports.github import GitHubClient
 from core.ports.graph import GraphStore
 from core.ports.vector import VectorStore
+from core.optimization.cache import SemanticCache
 from packs.github.connector import GitHubConnector
 
 logger = logging.getLogger(__name__)
@@ -29,6 +30,7 @@ class SyncService:
         graph: GraphStore,
         vectors: VectorStore,
         embedder: Embedder,
+        cache: SemanticCache| None = None,
         default_repos: list[str] | None = None,
     ) -> None:
         self._tenant_id = tenant_id
@@ -41,7 +43,7 @@ class SyncService:
         self._graph = graph
         self._vectors = vectors
         self._embedder = embedder
-
+        self._cache = cache
     def sync(self, request: SyncRequest) -> SyncResult:
         ontology = self._ontology_registry.load("github")
         since_days = request.since_days or self._default_since_days
@@ -84,6 +86,8 @@ class SyncService:
             edges,
             chunks_upserted,
         )
+        if self._cache is not None:
+            self._cache.invalidate_tenant(self._tenant_id)
         return SyncResult(
             tenant_id=self._tenant_id,
             repos_synced=repos_synced,

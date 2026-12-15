@@ -10,7 +10,12 @@ from core.ports.embedder import Embedder
 from core.ports.vector import VectorStore
 from core.services.ask_service import AskService
 from core.services.sync_service import SyncService
-from core.stores.chroma_store import ChromaVectorStore
+
+# 
+from core.optimization.cache import SemanticCache
+from core.security import SecurityGuardrail
+
+## from core.stores.chroma_store import ChromaVectorStore
 from core.stores.neo4j_store import Neo4jGraphStore
 from core.stores.pinecone_store import PineconeVectorStore
 
@@ -53,6 +58,8 @@ def get_vector_store() -> VectorStore:
             create_if_missing=settings.pinecone_create_index,
         )
     if backend == "chroma":
+        from core.stores.chroma_store import ChromaVectorStore
+
         return ChromaVectorStore(
             settings.chroma_collection,
             mode=settings.chroma_mode,
@@ -78,6 +85,18 @@ def get_embedder() -> Embedder:
         return SentenceTransformersEmbedder(model)
     raise ValueError("EMBEDDING_BACKEND must be 'fastembed' or 'sentence-transformers'")
 
+@lru_cache
+def get_semantic_cache() -> SemanticCache:
+    return SemanticCache(
+        embed_fn=get_embedder().embed_query,
+        similarity_threshold=0.92,
+        ttl_seconds=1800,
+    )
+
+
+@lru_cache
+def get_security_guardrail() -> SecurityGuardrail:
+    return SecurityGuardrail()
 
 def make_groq_client(api_key: str | None = None) -> GroqLLMClient:
     """Build a Groq client from a per-request key, falling back to GROQ_API_KEY."""
@@ -115,6 +134,7 @@ def get_sync_service() -> SyncService:
         graph=get_graph_store(),
         vectors=get_vector_store(),
         embedder=get_embedder(),
+        cache=get_semantic_cache(),
     )
 
 
@@ -126,6 +146,8 @@ def get_ask_service() -> AskService:
         graph=get_graph_store(),
         vectors=get_vector_store(),
         embedder=get_embedder(),
+        cache=get_semantic_cache(),
+        guardrail=get_security_guardrail(),
         llm_factory=make_groq_client,
     )
 

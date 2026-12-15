@@ -7,12 +7,12 @@ from typing import Any
 from core.models.graph import EvidenceChunk, GraphEdge, GraphNode, GraphPayload
 from core.ontology.models import Ontology
 
+from core.ingestion.chunker import StructureAwareRecursiveChunker
+
+
 # Small set of high-signal files to embed as evidence (not full tree contents).
 IMPORTANT_FILES = (
     "package.json",
-    "package-lock.json",
-    "pnpm-lock.yaml",
-    "yarn.lock",
     "tsconfig.json",
     "nest-cli.json",
     "pyproject.toml",
@@ -31,20 +31,12 @@ IMPORTANT_FILES = (
     "Makefile",
 )
 
-
-def _chunk_text(text: str, *, max_chars: int = 1200) -> list[str]:
-    text = text.strip()
-    if not text:
-        return []
-    if len(text) <= max_chars:
-        return [text]
-    chunks: list[str] = []
-    start = 0
-    while start < len(text):
-        end = min(start + max_chars, len(text))
-        chunks.append(text[start:end])
-        start = end
-    return chunks
+def _chunk_text(text: str, *, max_chars: int = 1200, source: str = "doc.md") -> list[str]:
+    chunker = StructureAwareRecursiveChunker(
+        chunk_size=max_chars,
+        chunk_overlap=max(1, int(max_chars * 0.15)),
+    )
+    return [c.text for c in chunker.chunk_document(text, source=source)]
 
 
 def _parse_codeowners(content: str) -> list[tuple[str, list[str]]]:
