@@ -99,8 +99,10 @@ class ChromaVectorStore:
         ids = (result.get("ids") or [[]])[0]
         docs = (result.get("documents") or [[]])[0]
         metas = (result.get("metadatas") or [[]])[0]
+        dists = (result.get("distances") or [[]])[0]
         for i, chunk_id in enumerate(ids):
             meta = metas[i] or {}
+            score = max(0.0, 1.0 - float(dists[i])) if i < len(dists) and dists[i] is not None else None
             chunks.append(
                 EvidenceChunk(
                     chunk_id=chunk_id,
@@ -110,6 +112,7 @@ class ChromaVectorStore:
                     url=meta.get("url") or None,
                     repo=meta.get("repo") or None,
                     title=meta.get("title") or None,
+                    score=score,
                 )
             )
         return chunks

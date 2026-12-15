@@ -158,6 +158,7 @@ class PineconeVectorStore:
         chunks: list[EvidenceChunk] = []
         for match in matches:
             meta = getattr(match, "metadata", None) or {}
+            raw_score = getattr(match, "score", None)
             chunks.append(
                 EvidenceChunk(
                     chunk_id=str(getattr(match, "id", "")),
@@ -167,6 +168,7 @@ class PineconeVectorStore:
                     url=meta.get("url") or None,
                     repo=meta.get("repo") or None,
                     title=meta.get("title") or None,
+                    score=float(raw_score) if raw_score is not None else None,
                 )
             )
         return chunks

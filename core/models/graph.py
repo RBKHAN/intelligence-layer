@@ -26,6 +26,7 @@ class EvidenceChunk(BaseModel):
     url: str | None = None
     repo: str | None = None
     title: str | None = None
+    score: float | None = None
 
 
 class GraphPayload(BaseModel):
