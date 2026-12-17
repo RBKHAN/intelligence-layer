@@ -10,7 +10,7 @@ from core.ports.embedder import Embedder
 from core.ports.vector import VectorStore
 from core.services.ask_service import AskService
 from core.services.sync_service import SyncService
-
+from core.models.api import SyncRequest
 # 
 from core.optimization.cache import SemanticCache
 from core.security import SecurityGuardrail
@@ -155,6 +155,10 @@ def get_ask_service() -> AskService:
         cache=get_semantic_cache(),
         guardrail=get_security_guardrail(),
         llm_factory=make_groq_client,
+        router=get_query_router(),
+        short_term=get_short_term_memory(),
+        long_term=get_long_term_memory(),
+        sync_fn=lambda repos: get_sync_service().sync(SyncRequest(repos=repos)).model_dump(),
     )
 
 @lru_cache

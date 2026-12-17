@@ -8,8 +8,8 @@ from core.intent import needs_retrieval
 RouteMode = Literal["chitchat", "graph_only", "hybrid_rag", "agent_task"]
 ModelTier = Literal["none", "fast_8b", "frontier_70b"]
 
-FAST_MODEL = "llama-3.1-8b-instant"
-FRONTIER_MODEL = "llama-3.3-70b-versatile"
+FAST_MODEL = "openai/gpt-oss-20b"
+FRONTIER_MODEL = "openai/gpt-oss-120b"
 
 _TASK_RE = re.compile(
     r"\b(re-?sync|sync\s+repo|sync\s+now|refresh\s+data|run\s+sync|trigger\s+sync|update\s+index)\b",
