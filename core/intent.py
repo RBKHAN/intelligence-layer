@@ -47,7 +47,7 @@ def needs_retrieval(query: str) -> bool:
     if _CHITCHAT_RE.match(text):
         return False
     # Very short utterances without GitHub signals are treated as chitchat
-    if len(text.split()) <= 3 and not _GITHUB_SIGNAL_RE.search(text):
+    if len(text.split()) <= 3 and not text.endswith("?") and not _GITHUB_SIGNAL_RE.search(text):
         return False
     return True
 
