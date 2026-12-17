@@ -14,13 +14,14 @@ class SyncResult(BaseModel):
     chunks_upserted: int
     message: str = "ok"
 
-
 class AskRequest(BaseModel):
     use_case: str = "github"
     query: str = Field(min_length=1)
     # Optional per-request Groq key (also accepted via X-Groq-Api-Key header)
     groq_api_key: str | None = Field(default=None, min_length=1)
-
+    # Optional Step 2 agentic memory identifiers
+    session_id: str | None = None
+    user_id: str | None = None
 
 class Citation(BaseModel):
     entity_type: str
@@ -61,10 +62,14 @@ class TokenBreakdown(BaseModel):
     source: str = "estimate+provider"
     optimization: TokenOptimization | None = None
 
-
 class AskResponse(BaseModel):
     answer: str
     citations: list[Citation] = Field(default_factory=list)
     confidence: float = 0.0
     graph_path: list[str] = Field(default_factory=list)
     tokens: TokenBreakdown | None = None
+    # Optional Step 2 multidirectional routing & agent trace metadata
+    route_mode: str | None = None
+    model_used: str | None = None
+    retries_used: int = 0
+    tool_events: list[str] = Field(default_factory=list)
