@@ -11,3 +11,4 @@ fastembed>=0.4.0
 pyyaml>=6.0.2
 python-dotenv>=1.0.1
 tiktoken>=0.7.0
+numpy>=1.26.0

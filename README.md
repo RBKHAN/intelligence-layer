@@ -163,6 +163,36 @@ Added a dedicated optimization, ingestion, and guardrail layer under `core/` to 
 - **Lazy Chroma Import (`app/deps.py`):** Moved `ChromaVectorStore` import inside the `chroma` branch so cloud deployments using Pinecone + `requirements-render.txt` do not require `chromadb`.
 - **Deduplicated Prompt Packer & Similarity Pruning (`core/optimization/prompt_packer.py`, `packs/github/prompts.py`, `core/stores/`):** Preserved cosine similarity scores from Pinecone and Chroma on `EvidenceChunk`, replaced the old multi-section prompt builder with canonical entity deduplication, and pruned low-relevance chunks (`score < 0.35`) within hard `tiktoken` section budgets.
 
+## Multidirectional Agentic Layer & Memory (Step 2)
+
+`POST /v1/ask` now runs through a token-aware, multidirectional agent (`core/agent/graph.py`) backed by zero-token routing, bidirectional Graph ↔ Vector retrieval, and SQLite memory.
+
+### Architecture Overview
+
+- **Zero-Token Query Router (`core/optimization/router.py`)**: Classifies every query before retrieval or LLM execution and picks the lowest-cost Groq model tier:
+  - `chitchat` → skips retrieval and LLM (`0` tokens)
+  - `graph_only` → Neo4j structural lookup only + `llama-3.1-8b-instant` (skips FastEmbed & vector search)
+  - `hybrid_rag` → bidirectional Neo4j ↔ Vector retrieval + `llama-3.1-8b-instant` (factual) or `llama-3.3-70b-versatile` (analytical / `>16` words)
+  - `agent_task` → executes live actions (e.g., `trigger_repo_sync`) directly at `0` LLM tokens
+- **Bidirectional Retrieval & Bounded Self-Correction (`core/agent/tools.py`, `core/agent/graph.py`)**:
+  - Supports both **Graph → Vector** (forward entity scoping) and **Vector → Graph** reverse expansion when entity linking misses.
+  - Grades packed context with `PromptPacker` (`score >= 0.35`); if context is weak, performs at most **1 deterministic query rewrite** using memory hints (`0` extra LLM tokens) before returning a grounded fallback.
+  - Runs deterministically in pure Python by default and can compile to a native LangGraph `StateGraph` (`build_langgraph`) when `langgraph` is installed.
+- **Token-Bounded Persistent Memory (`core/memory/`)**:
+  - **Short-Term (`short_term.py`)**: Per-session SQLite history (`./data/short_term_memory.db`) capped at **600 tokens**, summarizing older turns and pruning bulky previous tool payloads.
+  - **Long-Term (`long_term.py`)**: Cross-session SQLite memory (`./data/long_term_memory.db`) isolated by `(tenant_id, user_id)` with selective top-2 FastEmbed cosine recall (`>= 0.72`, capped at **150 tokens**).
+
+### Example Request & Response (`POST /v1/ask`)
+
+```json
+{
+  "use_case": "github",
+  "query": "Explain the root cause of the OAuth timeout in acme/payments",
+  "session_id": "sess-001",
+  "user_id": "dev-alice"
+}
+
+
 ## Notes
 
 - Single-tenant via `TENANT_ID`; every Neo4j node/edge and Chroma metadata includes `tenant_id`.
