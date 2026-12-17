@@ -11,8 +11,8 @@ from core.models.api import (
     TokenBreakdown,
     TokenOptimization,
 )
+
 from core.optimization.cache import SemanticCache
-from core.ports import llm
 from core.security import SecurityGuardrail
 from core.models.graph import EvidenceChunk, GraphNode
 from core.ontology.loader import OntologyRegistry
@@ -24,6 +24,13 @@ from core.intent import chitchat_reply, needs_retrieval
 from core.tokens import estimate_tokens
 from packs.github.prompts import PromptBundle, build_ask_prompts
 from packs.github.recipes import link_entities
+
+from core.agent import AgentToolkit, MultidirectionalAgent
+from core.memory import LongTermMemoryStore, ShortTermMemoryManager
+from core.optimization.prompt_packer import EntityRecord, ScoredEvidence
+from core.optimization.router import QueryRouter
+
+
 
 LLMFactory = Callable[[str | None], LLMClient]
 
@@ -41,6 +48,11 @@ class AskService:
         cache: SemanticCache | None = None,
         guardrail: SecurityGuardrail | None = None,
         llm_factory: LLMFactory | None = None,
+        router: QueryRouter | None = None,
+        short_term: ShortTermMemoryManager | None = None,
+        long_term: LongTermMemoryStore | None = None,
+        sync_fn: Callable[[list[str] | None], dict[str, Any]] | None = None,
+
     ) -> None:
         if llm is None and llm_factory is None:
             raise ValueError("AskService requires llm or llm_factory")
@@ -53,9 +65,49 @@ class AskService:
         self._guardrail = guardrail
         self._llm = llm
         self._llm_factory = llm_factory
+        self._router = router
+        self._short_term = short_term
+        self._long_term = long_term
+        self._sync_fn = sync_fn
 
     def ask(self, request: AskRequest) -> AskResponse:
+        if self._router is not None:
+            query = request.query
+            if self._guardrail is not None:
+                sec = self._guardrail.inspect_input(query)
+                if not sec.allowed:
+                    return AskResponse(
+                        answer="## Request blocked\n\nYour query triggered a security guardrail and was not processed.",
+                        confidence=0.0,
+                    )
+                query = sec.sanitized_text
+
+            decision = self._router.route(query)
+            can_cache = (
+                self._cache is not None
+                and not request.session_id
+                and decision.mode not in {"chitchat", "agent_task"}
+            )
+            if can_cache:
+                cached = self._cache.get(self._tenant_id, query)
+                if cached.hit and cached.payload:
+                    return AskResponse.model_validate(cached.payload)
+
+            clean_req = request.model_copy(update={"query": query})
+            response = self._ask_multidirectional(clean_req)
+            if self._guardrail is not None:
+                response.answer = self._guardrail.inspect_output(response.answer).sanitized_text
+            if can_cache and response.tokens is not None:
+                self._cache.set(
+                    self._tenant_id,
+                    query,
+                    response.model_dump(),
+                    tokens_used=response.tokens.total_tokens,
+                )
+            return response
+
         prepared = self._prepare(request)
+        
         if prepared["empty"]:
             return prepared["response"]
 
@@ -284,6 +336,137 @@ class AskService:
             "graph_paths": graph_paths,
             "linked": linked,
         }
+    
+    def _ask_multidirectional(self, request: AskRequest) -> AskResponse:
+        if request.use_case != "github":
+            raise ValueError(f"Unsupported use_case '{request.use_case}'. MVP supports 'github' only.")
+        self._ontology_registry.load(request.use_case)
+
+        captured_chunks: list[EvidenceChunk] = []
+        captured_paths: list[str] = []
+        captured_linked: list[GraphNode] = []
+        usage_holder: list[LLMUsage] = []
+
+        def graph_search_fn(q: str) -> dict[str, Any]:
+            linked = link_entities(self._tenant_id, q, self._graph)
+            captured_linked.extend(linked)
+            nodes: list[GraphNode] = []
+            paths: list[str] = []
+            seen: set[tuple[str, str]] = set()
+            for node in linked:
+                exp_nodes, _edges, exp_paths = self._graph.expand(
+                    self._tenant_id,
+                    node.entity_type,
+                    node.entity_id,
+                    hops=1 if node.entity_type in {"Repository", "Path"} else 2,
+                    limit=25,
+                )
+                for n in exp_nodes:
+                    key = (n.entity_type, n.entity_id)
+                    if key not in seen:
+                        seen.add(key)
+                        nodes.append(n)
+                paths.extend(exp_paths)
+            captured_paths.extend(paths)
+            return {
+                "linked": [EntityRecord(n.entity_type, n.entity_id, n.properties) for n in linked],
+                "nodes": [EntityRecord(n.entity_type, n.entity_id, n.properties) for n in nodes],
+                "paths": paths,
+            }
+
+        def vector_search_fn(q: str, entity_ids: list[str] | None) -> list[ScoredEvidence]:
+            emb = self._embedder.embed_query(q)
+            chunks = self._vectors.query(
+                self._tenant_id, emb, entity_ids=entity_ids, top_k=4
+            )
+            captured_chunks.extend(chunks)
+            return [
+                ScoredEvidence(
+                    chunk_id=c.chunk_id,
+                    entity_type=c.entity_type,
+                    entity_id=c.entity_id,
+                    text=c.text,
+                    score=c.score if c.score is not None else 0.75,
+                    url=c.url or "",
+                )
+                for c in chunks
+            ]
+
+        def graph_expand_ids_fn(ids: list[str]) -> dict[str, Any]:
+            rev_nodes: list[EntityRecord] = []
+            rev_paths: list[str] = []
+            id_to_type = {c.entity_id: c.entity_type for c in captured_chunks}
+            for eid in ids[:5]:
+                etype = id_to_type.get(eid, "Repository")
+                exp_nodes, _edges, exp_paths = self._graph.expand(
+                    self._tenant_id, etype, eid, hops=1, limit=15
+                )
+                rev_nodes.extend(
+                    EntityRecord(n.entity_type, n.entity_id, n.properties) for n in exp_nodes
+                )
+                rev_paths.extend(exp_paths)
+            captured_paths.extend(rev_paths)
+            return {"nodes": rev_nodes, "paths": rev_paths}
+
+        def llm_call_fn(model_name: str, system: str, user: str) -> str:
+            llm = self._resolve_llm(request.groq_api_key, model=model_name)
+            answer, provider_usage = llm.complete(system, user)
+            usage_holder.append(provider_usage)
+            return answer
+
+        toolkit = AgentToolkit(
+            tenant_id=self._tenant_id,
+            graph_search_fn=graph_search_fn,
+            vector_search_fn=vector_search_fn,
+            graph_expand_ids_fn=graph_expand_ids_fn,
+            sync_fn=self._sync_fn,
+        )
+        agent = MultidirectionalAgent(
+            toolkit=toolkit,
+            llm_call_fn=llm_call_fn,
+            router=self._router,
+            short_term=self._short_term,
+            long_term=self._long_term,
+        )
+        res = agent.run(
+            tenant_id=self._tenant_id,
+            query=request.query,
+            session_id=request.session_id or "",
+            user_id=request.user_id or "",
+        )
+
+        usage = usage_holder[-1] if usage_holder else LLMUsage()
+        q_tokens = estimate_tokens(request.query)
+        opt_tokens = res.optimized_context_tokens
+        naive_tokens = max(res.naive_context_tokens, opt_tokens)
+        saved = max(0, naive_tokens - opt_tokens)
+        red_pct = round((saved / naive_tokens) * 100, 1) if naive_tokens > 0 else 0.0
+
+        return AskResponse(
+            answer=res.answer,
+            citations=self._citations_from_evidence(captured_chunks),
+            confidence=1.0 if res.mode in {"chitchat", "agent_task"} else self._confidence(captured_chunks, captured_linked),
+            graph_path=captured_paths[:10],
+            tokens=TokenBreakdown(
+                query_tokens=q_tokens,
+                context_tokens=opt_tokens,
+                system_tokens=0,
+                input_tokens=usage.input_tokens or (q_tokens + opt_tokens),
+                output_tokens=usage.output_tokens or estimate_tokens(res.answer),
+                total_tokens=usage.total_tokens or (q_tokens + opt_tokens + estimate_tokens(res.answer)),
+                source="provider" if usage.total_tokens else "estimate",
+                optimization=TokenOptimization(
+                    optimized_context_tokens=opt_tokens,
+                    naive_context_tokens=naive_tokens,
+                    tokens_saved=saved,
+                    reduction_pct=red_pct,
+                ),
+            ),
+            route_mode=res.mode,
+            model_used=res.model_used,
+            retries_used=res.retries_used,
+            tool_events=res.tool_events,
+        )
 
     @staticmethod
     def _chitchat_response(query: str) -> AskResponse:
@@ -313,8 +496,17 @@ class AskService:
             ),
         )
 
-    def _resolve_llm(self, groq_api_key: str | None) -> LLMClient:
+    def _resolve_llm(
+        self,
+        groq_api_key: str | None,
+        model: str | None = None,
+    ) -> LLMClient:
         if self._llm_factory is not None:
+            if model:
+                try:
+                    return self._llm_factory(groq_api_key, model)  # type: ignore[call-arg]
+                except TypeError:
+                    return self._llm_factory(groq_api_key)
             return self._llm_factory(groq_api_key)
         assert self._llm is not None
         if groq_api_key:
