@@ -20,6 +20,9 @@ from core.stores.neo4j_store import Neo4jGraphStore
 from core.stores.pinecone_store import PineconeVectorStore
 
 
+from core.memory import LongTermMemoryStore, ShortTermMemoryManager
+from core.optimization.router import QueryRouter
+
 @lru_cache
 def get_graph_store() -> Neo4jGraphStore:
     # Bust settings cache so .env edits are visible after process restart / deps reload
@@ -98,7 +101,10 @@ def get_semantic_cache() -> SemanticCache:
 def get_security_guardrail() -> SecurityGuardrail:
     return SecurityGuardrail()
 
-def make_groq_client(api_key: str | None = None) -> GroqLLMClient:
+def make_groq_client(
+        api_key: str | None = None,
+        model: str | None = None,
+    ) -> GroqLLMClient:
     """Build a Groq client from a per-request key, falling back to GROQ_API_KEY."""
     settings = get_settings()
     key = (api_key or settings.groq_api_key or "").strip()
@@ -107,7 +113,7 @@ def make_groq_client(api_key: str | None = None) -> GroqLLMClient:
             "Groq API key required: set groq_api_key in the ask body, "
             "send X-Groq-Api-Key header, or configure GROQ_API_KEY in the server .env"
         )
-    return GroqLLMClient(key, settings.groq_model)
+    return GroqLLMClient(key, model or settings.groq_model)
 
 
 @lru_cache
@@ -151,6 +157,22 @@ def get_ask_service() -> AskService:
         llm_factory=make_groq_client,
     )
 
+@lru_cache
+def get_query_router() -> QueryRouter:
+    return QueryRouter()
+
+
+@lru_cache
+def get_short_term_memory() -> ShortTermMemoryManager:
+    return ShortTermMemoryManager(db_path="./data/short_term_memory.db")
+
+
+@lru_cache
+def get_long_term_memory() -> LongTermMemoryStore:
+    return LongTermMemoryStore(
+        db_path="./data/long_term_memory.db",
+        embed_fn=get_embedder().embed_query,
+    )
 
 def get_registry() -> OntologyRegistry:
     return get_ontology_registry()
