@@ -3,10 +3,9 @@ import json
 from fastapi import APIRouter, Depends, Header, HTTPException
 from fastapi.responses import StreamingResponse
 
-from app.deps import get_ask_service
+from app.deps import get_ask_service, get_semantic_cache
 from core.models.api import AskRequest, AskResponse
 from core.services.ask_service import AskService
-from app.deps import get_ask_service, get_semantic_cache
 
 router = APIRouter(tags=["ask"])
 
@@ -41,8 +40,17 @@ def ask_stream(
     request = _with_groq_header(request, x_groq_api_key)
 
     def event_generator():
-        for event in service.ask_stream(request):
-            yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+        try:
+            result = service.ask(request)
+            answer_text = result.answer or ""
+            chunk_size = 40
+            for i in range(0, len(answer_text), chunk_size):
+                yield f"data: {json.dumps({'type': 'token', 'text': answer_text[i:i + chunk_size]}, ensure_ascii=False)}\n\n"
+
+            done_payload = {"type": "done", **result.model_dump(mode="json")}
+            yield f"data: {json.dumps(done_payload, ensure_ascii=False)}\n\n"
+        except Exception as exc:  # noqa: BLE001
+            yield f"data: {json.dumps({'type': 'error', 'detail': str(exc)}, ensure_ascii=False)}\n\n"
 
     return StreamingResponse(
         event_generator(),
@@ -53,6 +61,7 @@ def ask_stream(
             "X-Accel-Buffering": "no",
         },
     )
+
 
 @router.get("/cache/stats")
 def cache_stats() -> dict:

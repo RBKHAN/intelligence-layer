@@ -198,6 +198,14 @@ function renderTokens(tokens) {
   }
 }
 
+const SESSION_ID =
+  sessionStorage.getItem("il_session_id") ||
+  (() => {
+    const id = crypto.randomUUID ? crypto.randomUUID() : `sess_${Date.now()}`;
+    sessionStorage.setItem("il_session_id", id);
+    return id;
+  })();
+
 async function ask() {
   const query = els.question.value.trim();
   const groqKey = els.groqKey.value.trim();
@@ -205,12 +213,13 @@ async function ask() {
     setStatus("Enter a question.");
     return;
   }
-  if (!groqKey) {
-    setStatus("Enter your Groq API key.");
-    return;
+
+  if (groqKey) {
+    localStorage.setItem(KEY_STORAGE, groqKey);
+  } else {
+    localStorage.removeItem(KEY_STORAGE);
   }
 
-  localStorage.setItem(KEY_STORAGE, groqKey);
   els.askBtn.disabled = true;
   setStatus("Retrieving…");
   setAnswer("", { streaming: true });
@@ -219,13 +228,15 @@ async function ask() {
   els.tokensPanel.hidden = true;
 
   try {
+    const headers = { "Content-Type": "application/json" };
+    if (groqKey) {
+      headers["X-Groq-Api-Key"] = groqKey;
+    }
+
     const response = await fetch("/v1/ask/stream", {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Groq-Api-Key": groqKey,
-      },
-      body: JSON.stringify({ use_case: "github", query }),
+      headers,
+      body: JSON.stringify({ use_case: "github", query, session_id: SESSION_ID }),
     });
 
     if (!response.ok) {
@@ -265,13 +276,17 @@ async function ask() {
           renderCitations(payload.citations || []);
           renderTokens(payload.tokens);
           const n = (payload.citations || []).length;
-          setStatus(n ? `Done · ${n} source${n === 1 ? "" : "s"}` : "Done");
+          const parts = ["Done"];
+          if (n) parts.push(`${n} source${n === 1 ? "" : "s"}`);
+          if (payload.route_mode) parts.push(payload.route_mode);
+          if (payload.model_used) parts.push(payload.model_used);
+          setStatus(parts.join(" · "));
         }
       }
     }
   } catch (err) {
     setAnswer(
-      `## Something went wrong\n\n- **Why:** ${String(err.message || err)}\n- **Try next:** Check your Groq key and try again.`,
+      `## Something went wrong\n\n- **Why:** ${String(err.message || err)}\n- **Try next:** Check your server .env GROQ_API_KEY (or paste a key above) and try again.`,
       { streaming: false }
     );
     clearCitations();
