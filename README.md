@@ -165,14 +165,14 @@ Added a dedicated optimization, ingestion, and guardrail layer under `core/` to 
 
 ## Multidirectional Agentic Layer & Memory (Step 2)
 
-`POST /v1/ask` now runs through a token-aware, multidirectional agent (`core/agent/graph.py`) backed by zero-token routing, bidirectional Graph ↔ Vector retrieval, and SQLite memory.
+Both `POST /v1/ask` and `POST /v1/ask/stream` (used by the web UI) now run through a token-aware, multidirectional agent (`core/agent/graph.py`) backed by zero-token routing, bidirectional Graph ↔ Vector retrieval, and SQLite memory.
 
 ### Architecture Overview
 
-- **Zero-Token Query Router (`core/optimization/router.py`)**: Classifies every query before retrieval or LLM execution and picks the lowest-cost Groq model tier:
+- **Zero-Token Query Router (`core/optimization/router.py`)**: Classifies every query before retrieval or LLM execution and selects the lowest-cost Groq model tier:
   - `chitchat` → skips retrieval and LLM (`0` tokens)
-  - `graph_only` → Neo4j structural lookup only + `llama-3.1-8b-instant` (skips FastEmbed & vector search)
-  - `hybrid_rag` → bidirectional Neo4j ↔ Vector retrieval + `llama-3.1-8b-instant` (factual) or `llama-3.3-70b-versatile` (analytical / `>16` words)
+  - `graph_only` → Neo4j structural lookup only + `openai/gpt-oss-20b` (skips FastEmbed & vector search; supports singular/plural repo queries)
+  - `hybrid_rag` → bidirectional Neo4j ↔ Vector retrieval + `openai/gpt-oss-20b` (factual) or `openai/gpt-oss-120b` (analytical / `>16` words)
   - `agent_task` → executes live actions (e.g., `trigger_repo_sync`) directly at `0` LLM tokens
 - **Bidirectional Retrieval & Bounded Self-Correction (`core/agent/tools.py`, `core/agent/graph.py`)**:
   - Supports both **Graph → Vector** (forward entity scoping) and **Vector → Graph** reverse expansion when entity linking misses.
@@ -181,21 +181,18 @@ Added a dedicated optimization, ingestion, and guardrail layer under `core/` to 
 - **Token-Bounded Persistent Memory (`core/memory/`)**:
   - **Short-Term (`short_term.py`)**: Per-session SQLite history (`./data/short_term_memory.db`) capped at **600 tokens**, summarizing older turns and pruning bulky previous tool payloads.
   - **Long-Term (`long_term.py`)**: Cross-session SQLite memory (`./data/long_term_memory.db`) isolated by `(tenant_id, user_id)` with selective top-2 FastEmbed cosine recall (`>= 0.72`, capped at **150 tokens**).
+- **Web UI, Guardrails & Reliability Hardening (`app/static/app.js`, `app/routes/ask.py`, `core/security.py`, `core/clients/groq_llm.py`, `core/services/ask_service.py`)**:
+  - Web UI makes the browser Groq API key optional (automatically falling back to server `.env` `GROQ_API_KEY`), persists `session_id` per browser tab for SQLite memory, and displays `route_mode` and `model_used` alongside token savings.
+  - Tier-1 input guardrails block prompt injection as well as credential/`.env`/API-key exfiltration queries at **0 DB / 0 LLM tokens**, with expanded output secret redaction (`gsk_`, `sk-`, `ghp_`, `pcsk_`, `AIza`).
+  - `GroqLLMClient` uses `max_tokens=1024`, enforces a plain-Markdown no-tool directive, and includes a 1x retry guard against `tool_use_failed` responses.
+  - Confidence scoring credits verified Neo4j graph hits on `graph_only` routes instead of requiring Pinecone citations.
 
-### Example Request & Response (`POST /v1/ask`)
+### Example Request (`POST /v1/ask` or `POST /v1/ask/stream`)
 
 ```json
 {
   "use_case": "github",
-  "query": "Explain the root cause of the OAuth timeout in acme/payments",
+  "query": "Explain the tech stack and recent commits in fastapi/full-stack-fastapi-template",
   "session_id": "sess-001",
   "user_id": "dev-alice"
 }
-
-
-## Notes
-
-- Single-tenant via `TENANT_ID`; every Neo4j node/edge and Chroma metadata includes `tenant_id`.
-- Sync is idempotent (`MERGE` / stable chunk ids).
-- No GitHub write operations in this MVP.
-- Vectors: set `VECTOR_BACKEND=pinecone` with `PINECONE_API_KEY` + `PINECONE_INDEX` for cloud (recommended with Aura). Local fallback: `VECTOR_BACKEND=chroma` + `docker compose` Chroma.
