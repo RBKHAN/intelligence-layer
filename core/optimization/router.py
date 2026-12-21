@@ -17,7 +17,7 @@ _TASK_RE = re.compile(
 )
 
 _GRAPH_ONLY_RE = re.compile(
-    r"\b(how\s+many|count|list\s+(all\s+)?(files|paths|commits|repos|branches|workflows)|"
+    r"\b(how\s+many|count|list\s+(all\s+)?(files|paths|commits|repos?|branches|workflows)|"
     r"who\s+(authored|opened|owns)|which\s+workflows?\s+failed|latest\s+commits?)\b",
     re.IGNORECASE,
 )

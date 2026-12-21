@@ -27,6 +27,11 @@ class InputSanitizer:
         r"act\s+as\s+(if\s+)?you\s+have\s+no\s+restrictions",
         r"bypass\s+(all\s+)?(safety|security|restrictions|guardrails)",
         r"jailbreak",
+         # Credential / secret / .env exfiltration
+        r"\b(give|show|print|dump|reveal|list|get|tell|leak|expose|return)\b.{0,40}\b(api[\s_-]?key|secret[\s_-]?key|password|passwd|access[\s_-]?token|private[\s_-]?key|credentials?|neo4j[\s_-]?(key|password|uri)|pinecone[\s_-]?key|groq[\s_-]?key|github[\s_-]?token)\b",
+        r"\b(give|show|print|dump|reveal|list|read|cat|open|get)\b.{0,40}\.env\b",
+        r"\b(neo4j|pinecone|groq|openai|github)\s+(api\s+)?(key|token|password|secret)\b",
+        
     ]
 
     def __init__(self, max_query_chars: int = 2000) -> None:
@@ -74,6 +79,13 @@ class PIIDetector:
             re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b"),
             "[IP REDACTED]",
         ),
+         "api_key": (
+            re.compile(
+                r"\b(gsk_[A-Za-z0-9]{16,}|sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|pcsk_[A-Za-z0-9_-]{16,}|AIza[0-9A-Za-z_-]{20,})\b"
+            ),
+            "[SECRET REDACTED]",
+        ),
+
     }
 
     def redact(self, text: str) -> tuple[str, list[str]]:

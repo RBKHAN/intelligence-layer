@@ -445,7 +445,16 @@ class AskService:
         return AskResponse(
             answer=res.answer,
             citations=self._citations_from_evidence(captured_chunks),
-            confidence=1.0 if res.mode in {"chitchat", "agent_task"} else self._confidence(captured_chunks, captured_linked),
+            confidence=(
+                1.0
+                if res.mode in {"chitchat", "agent_task"}
+                else self._confidence(
+                    captured_chunks,
+                    captured_linked,
+                    route_mode=res.mode,
+                    graph_paths=captured_paths,
+                )
+            ),
             graph_path=captured_paths[:10],
             tokens=TokenBreakdown(
                 query_tokens=q_tokens,
@@ -581,8 +590,18 @@ class AskService:
         return citations
 
     @staticmethod
-    def _confidence(evidence: list[EvidenceChunk], linked: list[GraphNode]) -> float:
+    def _confidence(
+        evidence: list[EvidenceChunk],
+        linked: list[GraphNode],
+        route_mode: str | None = None,
+        graph_paths: list[str] | None = None,
+    ) -> float:
         if not evidence:
+            if route_mode == "graph_only" and (linked or graph_paths):
+                score = 0.70 + min(len(linked), 3) * 0.05
+                if graph_paths:
+                    score += 0.05
+                return round(min(score, 0.90), 2)
             return 0.2 if linked else 0.0
         base = 0.45 + min(len(evidence), 4) * 0.05
         if linked:
