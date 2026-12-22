@@ -6,6 +6,12 @@ class SyncRequest(BaseModel):
     since_days: int | None = None
 
 
+class DocumentSyncRequest(BaseModel):
+    folder_path: str = Field(min_length=1)
+    extract_graph: bool = True
+    max_docs: int | None = Field(default=None, ge=1)
+
+
 class SyncResult(BaseModel):
     tenant_id: str
     repos_synced: int

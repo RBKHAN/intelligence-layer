@@ -59,9 +59,16 @@ class DocumentSyncService:
         self,
         folder_path: str | Path,
         extract_graph: bool = True,
+        max_docs: int | None = None,
     ) -> dict[str, Any]:
         """Load, chunk, optionally extract entities/relations, and upsert a folder."""
+        if max_docs is not None and max_docs <= 0:
+            raise ValueError("max_docs must be a positive integer")
+
         docs, files_skipped = load_documents_from_folder(folder_path)
+        if max_docs is not None and len(docs) > max_docs:
+            files_skipped += len(docs) - max_docs
+            docs = docs[:max_docs]
 
         nodes_by_key: dict[tuple[str, str], GraphNode] = {}
         edges_by_key: dict[tuple[str, str, str, str, str, str], GraphEdge] = {}

@@ -21,7 +21,9 @@ from core.stores.pinecone_store import PineconeVectorStore
 
 
 from core.memory import LongTermMemoryStore, ShortTermMemoryManager
-from core.optimization.router import QueryRouter
+from core.optimization.router import FAST_MODEL, QueryRouter
+from packs.documents.extractor import DynamicGraphExtractor
+from packs.documents.sync import DocumentSyncService
 
 @lru_cache
 def get_graph_store() -> Neo4jGraphStore:
@@ -140,6 +142,21 @@ def get_sync_service() -> SyncService:
         graph=get_graph_store(),
         vectors=get_vector_store(),
         embedder=get_embedder(),
+        cache=get_semantic_cache(),
+    )
+
+
+def get_document_sync_service() -> DocumentSyncService:
+    settings = get_settings()
+    extractor: DynamicGraphExtractor | None = None
+    if (settings.groq_api_key or "").strip():
+        extractor = DynamicGraphExtractor(llm=make_groq_client(model=FAST_MODEL))
+    return DocumentSyncService(
+        tenant_id=settings.tenant_id,
+        graph=get_graph_store(),
+        vectors=get_vector_store(),
+        embedder=get_embedder(),
+        extractor=extractor,
         cache=get_semantic_cache(),
     )
 

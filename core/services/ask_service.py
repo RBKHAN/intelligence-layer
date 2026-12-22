@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
+import inspect
 from typing import Any
 
 from core.models.api import (
@@ -22,18 +23,27 @@ from core.ports.llm import LLMClient
 from core.ports.vector import VectorStore
 from core.intent import chitchat_reply, needs_retrieval
 from core.tokens import estimate_tokens
+from packs.documents.recipes import link_document_entities
 from packs.github.prompts import PromptBundle, build_ask_prompts
 from packs.github.recipes import link_entities
 
 from core.agent import AgentToolkit, MultidirectionalAgent
 from core.memory import LongTermMemoryStore, ShortTermMemoryManager
 from core.optimization.prompt_packer import EntityRecord, ScoredEvidence
-from core.optimization.router import QueryRouter
+from core.optimization.router import QueryRouter, has_document_signal, select_pack
 
 from core.observability import traced
 
 
 LLMFactory = Callable[[str | None], LLMClient]
+
+_DOCUMENT_SYSTEM_PROMPT = (
+    "You are a concise, grounded document intelligence assistant. "
+    "Answer ONLY using facts present in the provided graph context and document excerpts. "
+    "Cite sources inline using [File | Page/Section] from the context headers. "
+    "Avoid fabricating or extrapolating details not supported by the context; "
+    "if the context is insufficient, clearly state what is missing."
+)
 
 
 class AskService:
@@ -74,6 +84,7 @@ class AskService:
     @traced("ask_pipeline", run_type="chain")
     def ask(self, request: AskRequest) -> AskResponse:
         if self._router is not None:
+            pack = select_pack(request.query, request.use_case)
             query = request.query
             if self._guardrail is not None:
                 sec = self._guardrail.inspect_input(query)
@@ -85,24 +96,25 @@ class AskService:
                 query = sec.sanitized_text
 
             decision = self._router.route(query)
+            cache_key = query if pack == "github" else f"{pack}:{query}"
             can_cache = (
                 self._cache is not None
                 and not request.session_id
                 and decision.mode not in {"chitchat", "agent_task"}
             )
             if can_cache:
-                cached = self._cache.get(self._tenant_id, query)
+                cached = self._cache.get(self._tenant_id, cache_key)
                 if cached.hit and cached.payload:
                     return AskResponse.model_validate(cached.payload)
 
             clean_req = request.model_copy(update={"query": query})
-            response = self._ask_multidirectional(clean_req)
+            response = self._ask_multidirectional(clean_req, pack=pack)
             if self._guardrail is not None:
                 response.answer = self._guardrail.inspect_output(response.answer).sanitized_text
             if can_cache and response.tokens is not None:
                 self._cache.set(
                     self._tenant_id,
-                    query,
+                    cache_key,
                     response.model_dump(),
                     tokens_used=response.tokens.total_tokens,
                 )
@@ -133,7 +145,7 @@ class AskService:
         if self._cache is not None:
             self._cache.set(
                 self._tenant_id,
-                prepared["clean_query"],
+                prepared["cache_key"],
                 response.model_dump(),
                 tokens_used=tokens.total_tokens,
             )
@@ -200,7 +212,7 @@ class AskService:
         if self._cache is not None:
             self._cache.set(
                 self._tenant_id,
-                prepared["clean_query"],
+                prepared["cache_key"],
                 response.model_dump(),
                 tokens_used=tokens.total_tokens,
             )
@@ -213,10 +225,38 @@ class AskService:
             "tokens": tokens.model_dump(),
         }
 
+    def _query_vectors(
+        self,
+        embedding: list[float],
+        *,
+        entity_ids: list[str] | None,
+        top_k: int,
+        pack: str,
+    ) -> list[EvidenceChunk]:
+        kwargs: dict[str, Any] = {"entity_ids": entity_ids, "top_k": top_k}
+        if pack == "documents":
+            params = inspect.signature(self._vectors.query).parameters
+            if "source_pack" in params:
+                kwargs["source_pack"] = "documents"
+        chunks = self._vectors.query(self._tenant_id, embedding, **kwargs)
+        if pack == "documents":
+            doc_chunks = [
+                c
+                for c in chunks
+                if c.entity_type == "Document" or c.entity_id.startswith("doc:")
+            ]
+            if doc_chunks or any(c.entity_type for c in chunks):
+                return doc_chunks
+        return chunks
+
+    def _link_for_pack(self, pack: str, query: str) -> list[GraphNode]:
+        if pack == "documents":
+            return link_document_entities(self._tenant_id, query, self._graph)
+        return link_entities(self._tenant_id, query, self._graph)
+
     def _prepare(self, request: AskRequest) -> dict[str, Any]:
-        if request.use_case != "github":
-            raise ValueError(f"Unsupported use_case '{request.use_case}'. MVP supports 'github' only.")
-        
+        pack = select_pack(request.query, request.use_case)
+
         query = request.query
         if self._guardrail is not None:
             sec = self._guardrail.inspect_input(query)
@@ -228,28 +268,31 @@ class AskService:
                 return {"empty": True, "response": blocked}
             query = sec.sanitized_text
 
+        cache_key = query if pack == "github" else f"{pack}:{query}"
         if self._cache is not None:
-            cached = self._cache.get(self._tenant_id, query)
+            cached = self._cache.get(self._tenant_id, cache_key)
             if cached.hit and cached.payload:
                 return {"empty": True, "response": AskResponse.model_validate(cached.payload)}
-            
+
         # Greetings / meta chat: skip graph + vector retrieval entirely
-        if not needs_retrieval(query):
+        if not needs_retrieval(query) and not (pack == "documents" and has_document_signal(query)):
             return {"empty": True, "response": self._chitchat_response(query)}
 
-        self._ontology_registry.load(request.use_case)
+        if pack == "github":
+            self._ontology_registry.load("github")
 
-        linked = link_entities(self._tenant_id, query, self._graph)
+        linked = self._link_for_pack(pack, query)
         graph_nodes: list[GraphNode] = []
         graph_paths: list[str] = []
         seen_nodes: set[tuple[str, str]] = set()
 
+        one_hop_types = {"Document"} if pack == "documents" else {"Repository", "Path"}
         for node in linked:
             nodes, _edges, paths = self._graph.expand(
                 self._tenant_id,
                 node.entity_type,
                 node.entity_id,
-                hops=1 if node.entity_type in {"Repository", "Path"} else 2,
+                hops=1 if node.entity_type in one_hop_types else 2,
                 limit=25,
             )
             for n in nodes:
@@ -263,23 +306,35 @@ class AskService:
             {n.entity_id for n in graph_nodes} | {n.entity_id for n in linked}
         )
         query_embedding = self._embedder.embed_query(query)
-        evidence = self._vectors.query(
-            self._tenant_id,
+        evidence = self._query_vectors(
             query_embedding,
             entity_ids=entity_ids or None,
             top_k=4,
+            pack=pack,
         )
         if not evidence:
-            evidence = self._vectors.query(
-                self._tenant_id,
+            evidence = self._query_vectors(
                 query_embedding,
                 entity_ids=None,
                 top_k=4,
+                pack=pack,
             )
 
         if not evidence and not graph_nodes:
             linked_n = len(linked)
-            if linked_n == 0:
+            if pack == "documents":
+                if linked_n == 0:
+                    why = "We couldn't match your question to a synced document or extracted entity."
+                    checked = "No linked document entities, no graph neighborhood, and no evidence snippets."
+                    nxt = "Sync a documents folder via `POST /v1/sync/documents`, or name a specific file/topic and try again."
+                else:
+                    why = "We recognized a document reference in your question, but found no related synced details."
+                    checked = (
+                        f"Linked {linked_n} entit{'y' if linked_n == 1 else 'ies'}, "
+                        "but 0 neighborhood nodes and 0 evidence snippets."
+                    )
+                    nxt = "Re-sync your documents folder, then ask again about specific files, entities, or sections."
+            elif linked_n == 0:
                 why = (
                     "We couldn’t match your question to a synced GitHub repo, file, or commit."
                 )
@@ -330,28 +385,43 @@ class AskService:
             graph_paths=graph_paths,
             evidence=evidence,
         )
+        if pack == "documents":
+            bundle = PromptBundle(
+                system=_DOCUMENT_SYSTEM_PROMPT,
+                user=bundle.user,
+                query=bundle.query,
+                context=bundle.context,
+                naive_context=bundle.naive_context,
+            )
         return {
             "empty": False,
             "bundle": bundle,
             "clean_query": query,
+            "cache_key": cache_key,
             "evidence": evidence,
             "graph_paths": graph_paths,
             "linked": linked,
         }
-    
-    def _ask_multidirectional(self, request: AskRequest) -> AskResponse:
-        if request.use_case != "github":
-            raise ValueError(f"Unsupported use_case '{request.use_case}'. MVP supports 'github' only.")
-        self._ontology_registry.load(request.use_case)
+
+    def _ask_multidirectional(
+        self,
+        request: AskRequest,
+        *,
+        pack: str | None = None,
+    ) -> AskResponse:
+        active_pack = pack or select_pack(request.query, request.use_case)
+        if active_pack == "github":
+            self._ontology_registry.load("github")
 
         captured_chunks: list[EvidenceChunk] = []
         captured_paths: list[str] = []
         captured_linked: list[GraphNode] = []
         usage_holder: list[LLMUsage] = []
+        one_hop_types = {"Document"} if active_pack == "documents" else {"Repository", "Path"}
 
         @traced("neo4j_graph_search", run_type="retriever")
         def graph_search_fn(q: str) -> dict[str, Any]:
-            linked = link_entities(self._tenant_id, q, self._graph)
+            linked = self._link_for_pack(active_pack, q)
             captured_linked.extend(linked)
             nodes: list[GraphNode] = []
             paths: list[str] = []
@@ -361,7 +431,7 @@ class AskService:
                     self._tenant_id,
                     node.entity_type,
                     node.entity_id,
-                    hops=1 if node.entity_type in {"Repository", "Path"} else 2,
+                    hops=1 if node.entity_type in one_hop_types else 2,
                     limit=25,
                 )
                 for n in exp_nodes:
@@ -380,8 +450,11 @@ class AskService:
         @traced("pinecone_vector_search", run_type="retriever")
         def vector_search_fn(q: str, entity_ids: list[str] | None) -> list[ScoredEvidence]:
             emb = self._embedder.embed_query(q)
-            chunks = self._vectors.query(
-                self._tenant_id, emb, entity_ids=entity_ids, top_k=4
+            chunks = self._query_vectors(
+                emb,
+                entity_ids=entity_ids,
+                top_k=4,
+                pack=active_pack,
             )
             captured_chunks.extend(chunks)
             return [
@@ -401,8 +474,9 @@ class AskService:
             rev_nodes: list[EntityRecord] = []
             rev_paths: list[str] = []
             id_to_type = {c.entity_id: c.entity_type for c in captured_chunks}
+            default_type = "Document" if active_pack == "documents" else "Repository"
             for eid in ids[:5]:
-                etype = id_to_type.get(eid, "Repository")
+                etype = id_to_type.get(eid, default_type)
                 exp_nodes, _edges, exp_paths = self._graph.expand(
                     self._tenant_id, etype, eid, hops=1, limit=15
                 )
@@ -416,7 +490,8 @@ class AskService:
         @traced("groq_llm_call", run_type="llm")
         def llm_call_fn(model_name: str, system: str, user: str) -> str:
             llm = self._resolve_llm(request.groq_api_key, model=model_name)
-            answer, provider_usage = llm.complete(system, user)
+            effective_system = _DOCUMENT_SYSTEM_PROMPT if active_pack == "documents" else system
+            answer, provider_usage = llm.complete(effective_system, user)
             usage_holder.append(provider_usage)
             return answer
 
@@ -425,7 +500,7 @@ class AskService:
             graph_search_fn=graph_search_fn,
             vector_search_fn=vector_search_fn,
             graph_expand_ids_fn=graph_expand_ids_fn,
-            sync_fn=self._sync_fn,
+            sync_fn=self._sync_fn if active_pack == "github" else None,
         )
         agent = MultidirectionalAgent(
             toolkit=toolkit,

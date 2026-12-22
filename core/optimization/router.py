@@ -11,6 +11,51 @@ ModelTier = Literal["none", "fast_8b", "frontier_70b"]
 FAST_MODEL = "openai/gpt-oss-20b"
 FRONTIER_MODEL = "openai/gpt-oss-120b"
 
+SUPPORTED_USE_CASES = frozenset({"github", "documents", "auto"})
+
+_DOC_EXT_RE = re.compile(r"(?<!\w)\.(?:pdf|docx|txt|md|csv)\b", re.IGNORECASE)
+_DOC_SIGNAL_RE = re.compile(
+    r"\b(?:documents?|docs?|pdfs?|docx|contracts?|polic(?:y|ies)|reports?|agreements?|clauses?|pages?|uploaded|folders?)\b",
+    re.IGNORECASE,
+)
+_GH_REPO_RE = re.compile(r"\b([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)\b")
+_GH_SIGNAL_RE = re.compile(
+    r"\b(?:repos?|repository|repositories|prs?|pull\s+requests?|commits?|workflows?|github|branch(?:es)?|sha|pipelines?|actions?)\b",
+    re.IGNORECASE,
+)
+
+
+def has_document_signal(query: str) -> bool:
+    """Return True if the query contains document filenames or document-domain keywords."""
+    text = (query or "").strip()
+    if not text:
+        return False
+    return bool(_DOC_EXT_RE.search(text) or _DOC_SIGNAL_RE.search(text))
+
+
+def select_pack(query: str, requested_use_case: str = "github") -> str:
+    """Deterministically resolve the active pack ('github' or 'documents') with zero LLM calls."""
+    normalized = (requested_use_case or "github").strip().lower()
+    if normalized in {"github", "documents"}:
+        return normalized
+    if normalized != "auto":
+        raise ValueError(
+            f"Unsupported use_case '{requested_use_case}'. "
+            "Supported values are 'github', 'documents', or 'auto'."
+        )
+
+    text = (query or "").strip()
+    if not text:
+        return "github"
+
+    doc_score = len(_DOC_EXT_RE.findall(text)) + len(_DOC_SIGNAL_RE.findall(text))
+    repo_matches = [
+        match for match in _GH_REPO_RE.findall(text) if not _DOC_EXT_RE.search(match)
+    ]
+    gh_score = len(repo_matches) + len(_GH_SIGNAL_RE.findall(text))
+
+    return "documents" if doc_score > gh_score else "github"
+
 _TASK_RE = re.compile(
     r"\b(re-?sync|sync\s+repo|sync\s+now|refresh\s+data|run\s+sync|trigger\s+sync|update\s+index)\b",
     re.IGNORECASE,
@@ -73,7 +118,7 @@ class QueryRouter:
                 reason="Structural graph lookup — skip vector search and use fast 8B tier",
             )
 
-        if not needs_retrieval(text):
+        if not needs_retrieval(text) and not has_document_signal(text):
             return RouteDecision(
                 mode="chitchat",
                 model_tier="none",
