@@ -30,6 +30,7 @@ from core.memory import LongTermMemoryStore, ShortTermMemoryManager
 from core.optimization.prompt_packer import EntityRecord, ScoredEvidence
 from core.optimization.router import QueryRouter
 
+from core.observability import traced
 
 
 LLMFactory = Callable[[str | None], LLMClient]
@@ -70,6 +71,7 @@ class AskService:
         self._long_term = long_term
         self._sync_fn = sync_fn
 
+    @traced("ask_pipeline", run_type="chain")
     def ask(self, request: AskRequest) -> AskResponse:
         if self._router is not None:
             query = request.query
@@ -347,6 +349,7 @@ class AskService:
         captured_linked: list[GraphNode] = []
         usage_holder: list[LLMUsage] = []
 
+        @traced("neo4j_graph_search", run_type="retriever")
         def graph_search_fn(q: str) -> dict[str, Any]:
             linked = link_entities(self._tenant_id, q, self._graph)
             captured_linked.extend(linked)
@@ -374,6 +377,7 @@ class AskService:
                 "paths": paths,
             }
 
+        @traced("pinecone_vector_search", run_type="retriever")
         def vector_search_fn(q: str, entity_ids: list[str] | None) -> list[ScoredEvidence]:
             emb = self._embedder.embed_query(q)
             chunks = self._vectors.query(
@@ -392,6 +396,7 @@ class AskService:
                 for c in chunks
             ]
 
+        @traced("neo4j_reverse_expand", run_type="retriever")
         def graph_expand_ids_fn(ids: list[str]) -> dict[str, Any]:
             rev_nodes: list[EntityRecord] = []
             rev_paths: list[str] = []
@@ -408,6 +413,7 @@ class AskService:
             captured_paths.extend(rev_paths)
             return {"nodes": rev_nodes, "paths": rev_paths}
 
+        @traced("groq_llm_call", run_type="llm")
         def llm_call_fn(model_name: str, system: str, user: str) -> str:
             llm = self._resolve_llm(request.groq_api_key, model=model_name)
             answer, provider_usage = llm.complete(system, user)

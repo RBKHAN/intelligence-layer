@@ -7,6 +7,8 @@ from groq import Groq
 from core.models.api import LLMUsage
 from core.tokens import estimate_tokens
 
+from core.observability import traced
+
 _NO_TOOLS_DIRECTIVE = (
     "\n\nImportant: Do NOT invoke, emit, or format any tool or function calls. "
     "Answer directly in plain Markdown using only the provided context."
@@ -18,6 +20,7 @@ class GroqLLMClient:
         self._client = Groq(api_key=api_key)
         self._model = model
 
+    @traced("groq_complete", run_type="llm")
     def complete(self, system: str, user: str) -> tuple[str, LLMUsage]:
         guarded_system = f"{system}{_NO_TOOLS_DIRECTIVE}"
         last_exc: Exception | None = None
