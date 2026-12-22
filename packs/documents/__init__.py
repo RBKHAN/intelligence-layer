@@ -14,10 +14,12 @@ from packs.documents.loader import (
     chunk_document,
     load_documents_from_folder,
 )
+from packs.documents.sync import DocumentSyncService
 
 __all__ = [
     "SUPPORTED_EXTENSIONS",
     "DocumentChunk",
+    "DocumentSyncService",
     "DynamicGraphExtractor",
     "ExtractedEntity",
     "ExtractedRelation",
