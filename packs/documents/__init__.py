@@ -14,6 +14,7 @@ from packs.documents.loader import (
     chunk_document,
     load_documents_from_folder,
 )
+from packs.documents.recipes import link_document_entities
 from packs.documents.sync import DocumentSyncService
 
 __all__ = [
@@ -27,5 +28,6 @@ __all__ = [
     "LoadedDocument",
     "LoadedPage",
     "chunk_document",
+    "link_document_entities",
     "load_documents_from_folder",
 ]
