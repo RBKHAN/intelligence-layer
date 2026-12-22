@@ -12,3 +12,7 @@ build/
 data/
 *.log
 .DS_Store
+
+# Local AI agent instructions
+AGENTS.md
+.agents/
