@@ -18,3 +18,5 @@ pytest-asyncio>=0.24.0
 ruff>=0.7.0
 tiktoken>=0.7.0
 langsmith>=0.3.0
+pypdf>=5.0.0
+python-docx>=1.1.0
