@@ -30,7 +30,12 @@ from packs.github.recipes import link_entities
 from core.agent import AgentToolkit, MultidirectionalAgent
 from core.memory import LongTermMemoryStore, ShortTermMemoryManager
 from core.optimization.prompt_packer import EntityRecord, ScoredEvidence
-from core.optimization.router import QueryRouter, has_document_signal, select_pack
+from core.optimization.router import (
+    QueryRouter,
+    RouteDecision,
+    has_document_signal,
+    select_pack,
+)
 
 from core.observability import traced
 
@@ -108,7 +113,7 @@ class AskService:
                     return AskResponse.model_validate(cached.payload)
 
             clean_req = request.model_copy(update={"query": query})
-            response = self._ask_multidirectional(clean_req, pack=pack)
+            response = self._ask_multidirectional(clean_req, pack=pack, decision=decision)
             if self._guardrail is not None:
                 response.answer = self._guardrail.inspect_output(response.answer).sanitized_text
             if can_cache and response.tokens is not None:
@@ -408,8 +413,12 @@ class AskService:
         request: AskRequest,
         *,
         pack: str | None = None,
+        decision: RouteDecision | None = None,
     ) -> AskResponse:
         active_pack = pack or select_pack(request.query, request.use_case)
+        active_decision = decision or (
+            self._router.route(request.query) if self._router is not None else None
+        )
         if active_pack == "github":
             self._ontology_registry.load("github")
 
@@ -489,9 +498,24 @@ class AskService:
 
         @traced("groq_llm_call", run_type="llm")
         def llm_call_fn(model_name: str, system: str, user: str) -> str:
-            llm = self._resolve_llm(request.groq_api_key, model=model_name)
+            route_max_tokens = active_decision.max_tokens if active_decision is not None else None
+            route_reasoning = (
+                active_decision.reasoning_effort if active_decision is not None else None
+            )
+            llm = self._resolve_llm(
+                request.groq_api_key,
+                model=model_name,
+                max_tokens=route_max_tokens,
+                reasoning_effort=route_reasoning,
+            )
             effective_system = _DOCUMENT_SYSTEM_PROMPT if active_pack == "documents" else system
-            answer, provider_usage = llm.complete(effective_system, user)
+            answer, provider_usage = self._complete_llm(
+                llm,
+                effective_system,
+                user,
+                max_tokens=route_max_tokens,
+                reasoning_effort=route_reasoning,
+            )
             usage_holder.append(provider_usage)
             return answer
 
@@ -586,17 +610,58 @@ class AskService:
             ),
         )
 
+    @staticmethod
+    def _complete_llm(
+        llm: LLMClient,
+        system: str,
+        user: str,
+        *,
+        max_tokens: int | None = None,
+        reasoning_effort: str | None = None,
+    ) -> tuple[str, LLMUsage]:
+        params = inspect.signature(llm.complete).parameters
+        has_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+        kwargs: dict[str, Any] = {}
+        if max_tokens is not None and (has_var_kw or "max_tokens" in params):
+            kwargs["max_tokens"] = max_tokens
+        if reasoning_effort is not None and (has_var_kw or "reasoning_effort" in params):
+            kwargs["reasoning_effort"] = reasoning_effort
+        if kwargs:
+            return llm.complete(system, user, **kwargs)  # type: ignore[call-arg]
+        return llm.complete(system, user)
+
     def _resolve_llm(
         self,
         groq_api_key: str | None,
         model: str | None = None,
+        *,
+        max_tokens: int | None = None,
+        reasoning_effort: str | None = None,
     ) -> LLMClient:
         if self._llm_factory is not None:
+            params = inspect.signature(self._llm_factory).parameters
+            has_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+            extra_kwargs: dict[str, Any] = {}
+            if max_tokens is not None and (has_var_kw or "max_tokens" in params):
+                extra_kwargs["max_tokens"] = max_tokens
+            if reasoning_effort is not None and (has_var_kw or "reasoning_effort" in params):
+                extra_kwargs["reasoning_effort"] = reasoning_effort
+
             if model:
+                if extra_kwargs:
+                    try:
+                        return self._llm_factory(groq_api_key, model, **extra_kwargs)  # type: ignore[call-arg]
+                    except TypeError:
+                        pass
                 try:
                     return self._llm_factory(groq_api_key, model)  # type: ignore[call-arg]
                 except TypeError:
                     return self._llm_factory(groq_api_key)
+            if extra_kwargs:
+                try:
+                    return self._llm_factory(groq_api_key, **extra_kwargs)  # type: ignore[call-arg]
+                except TypeError:
+                    pass
             return self._llm_factory(groq_api_key)
         assert self._llm is not None
         if groq_api_key:

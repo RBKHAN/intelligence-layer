@@ -79,6 +79,8 @@ class RouteDecision:
     model_tier: ModelTier
     model_name: str | None
     reason: str
+    max_tokens: int = 1024
+    reasoning_effort: str | None = None
 
 class QueryRouter:
     """Zero-token-first router for intent, retrieval direction, and LLM model tiering."""
@@ -100,6 +102,8 @@ class QueryRouter:
                 model_tier="none",
                 model_name=None,
                 reason="Empty query — skip retrieval and LLM",
+                max_tokens=512,
+                reasoning_effort="low",
             )
 
         if _TASK_RE.search(text):
@@ -108,6 +112,8 @@ class QueryRouter:
                 model_tier="frontier_70b",
                 model_name=self.frontier_model,
                 reason="Action/task intent detected — route to agent tool execution",
+                max_tokens=512,
+                reasoning_effort="low",
             )
 
         if _GRAPH_ONLY_RE.search(text) and not _COMPLEX_REASONING_RE.search(text):
@@ -116,6 +122,8 @@ class QueryRouter:
                 model_tier="fast_8b",
                 model_name=self.fast_model,
                 reason="Structural graph lookup — skip vector search and use fast 8B tier",
+                max_tokens=768,
+                reasoning_effort="low",
             )
 
         if not needs_retrieval(text) and not has_document_signal(text):
@@ -124,6 +132,8 @@ class QueryRouter:
                 model_tier="none",
                 model_name=None,
                 reason="Greeting or meta query — skip retrieval and LLM",
+                max_tokens=512,
+                reasoning_effort="low",
             )
 
         if _COMPLEX_REASONING_RE.search(text) or len(text.split()) > 16:
@@ -132,6 +142,8 @@ class QueryRouter:
                 model_tier="frontier_70b",
                 model_name=self.frontier_model,
                 reason="Multi-hop or analytical query — use bidirectional hybrid RAG + 70B tier",
+                max_tokens=2048,
+                reasoning_effort="medium",
             )
 
         return RouteDecision(
@@ -139,4 +151,6 @@ class QueryRouter:
             model_tier="fast_8b",
             model_name=self.fast_model,
             reason="Standard factual lookup — use bidirectional hybrid RAG + fast 8B tier",
+            max_tokens=1024,
+            reasoning_effort="low",
         )

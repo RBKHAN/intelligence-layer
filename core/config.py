@@ -16,6 +16,8 @@ class Settings(BaseSettings):
     github_repos: str = ""
     groq_api_key: str = ""
     groq_model: str = "llama-3.3-70b-versatile"
+    groq_extraction_model: str = "openai/gpt-oss-20b"
+    groq_default_max_tokens: int = 1024
     # fastembed = ONNX (Render free); sentence-transformers = local/torch
     embedding_backend: str = "fastembed"
     embedding_model: str = "all-MiniLM-L6-v2"

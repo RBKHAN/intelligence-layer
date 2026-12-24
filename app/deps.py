@@ -21,7 +21,7 @@ from core.stores.pinecone_store import PineconeVectorStore
 
 
 from core.memory import LongTermMemoryStore, ShortTermMemoryManager
-from core.optimization.router import FAST_MODEL, QueryRouter
+from core.optimization.router import QueryRouter
 from packs.documents.extractor import DynamicGraphExtractor
 from packs.documents.sync import DocumentSyncService
 
@@ -104,9 +104,13 @@ def get_security_guardrail() -> SecurityGuardrail:
     return SecurityGuardrail()
 
 def make_groq_client(
-        api_key: str | None = None,
-        model: str | None = None,
-    ) -> GroqLLMClient:
+    api_key: str | None = None,
+    model: str | None = None,
+    *,
+    max_tokens: int | None = None,
+    reasoning_effort: str | None = None,
+    response_format: dict[str, str] | None = None,
+) -> GroqLLMClient:
     """Build a Groq client from a per-request key, falling back to GROQ_API_KEY."""
     settings = get_settings()
     key = (api_key or settings.groq_api_key or "").strip()
@@ -115,7 +119,15 @@ def make_groq_client(
             "Groq API key required: set groq_api_key in the ask body, "
             "send X-Groq-Api-Key header, or configure GROQ_API_KEY in the server .env"
         )
-    return GroqLLMClient(key, model or settings.groq_model)
+    return GroqLLMClient(
+        key,
+        model or settings.groq_model,
+        max_tokens=(
+            max_tokens if max_tokens is not None else settings.groq_default_max_tokens
+        ),
+        reasoning_effort=reasoning_effort,
+        response_format=response_format,
+    )
 
 
 @lru_cache
@@ -150,7 +162,14 @@ def get_document_sync_service() -> DocumentSyncService:
     settings = get_settings()
     extractor: DynamicGraphExtractor | None = None
     if (settings.groq_api_key or "").strip():
-        extractor = DynamicGraphExtractor(llm=make_groq_client(model=FAST_MODEL))
+        extractor = DynamicGraphExtractor(
+            llm=make_groq_client(
+                model=settings.groq_extraction_model,
+                max_tokens=2048,
+                reasoning_effort="low",
+                response_format={"type": "json_object"},
+            )
+        )
     return DocumentSyncService(
         tenant_id=settings.tenant_id,
         graph=get_graph_store(),
