@@ -28,6 +28,13 @@ const els = {
   syncDocsBtn: document.getElementById("syncDocsBtn"),
   docSyncStatus: document.getElementById("docSyncStatus"),
   answer: document.getElementById("answer"),
+  feedbackBar: document.getElementById("feedbackBar"),
+  feedbackUpBtn: document.getElementById("feedbackUpBtn"),
+  feedbackDownBtn: document.getElementById("feedbackDownBtn"),
+  feedbackCorrectionRow: document.getElementById("feedbackCorrectionRow"),
+  feedbackCorrectionInput: document.getElementById("feedbackCorrectionInput"),
+  feedbackSubmitDownBtn: document.getElementById("feedbackSubmitDownBtn"),
+  feedbackStatus: document.getElementById("feedbackStatus"),
   confidence: document.getElementById("confidence"),
   confidenceValue: document.getElementById("confidenceValue"),
   confidenceFill: document.getElementById("confidenceFill"),
@@ -101,6 +108,47 @@ function setDocSyncStatus(text, state = "") {
   } else {
     delete els.docSyncStatus.dataset.state;
   }
+}
+
+let lastResponseMeta = null;
+
+function setFeedbackStatus(text, state = "") {
+  if (!els.feedbackStatus) return;
+  els.feedbackStatus.textContent = text || "";
+  if (state) {
+    els.feedbackStatus.dataset.state = state;
+  } else {
+    delete els.feedbackStatus.dataset.state;
+  }
+}
+
+function setFeedbackButtonsDisabled(disabled) {
+  if (els.feedbackUpBtn) els.feedbackUpBtn.disabled = disabled;
+  if (els.feedbackDownBtn) els.feedbackDownBtn.disabled = disabled;
+  if (els.feedbackSubmitDownBtn) els.feedbackSubmitDownBtn.disabled = disabled;
+}
+
+function resetFeedbackUI() {
+  lastResponseMeta = null;
+  if (els.feedbackBar) els.feedbackBar.hidden = true;
+  if (els.feedbackCorrectionRow) els.feedbackCorrectionRow.hidden = true;
+  if (els.feedbackCorrectionInput) els.feedbackCorrectionInput.value = "";
+  if (els.feedbackUpBtn) els.feedbackUpBtn.classList.remove("is-active");
+  if (els.feedbackDownBtn) els.feedbackDownBtn.classList.remove("is-active");
+  setFeedbackButtonsDisabled(false);
+  setFeedbackStatus("");
+}
+
+function showFeedbackBar(meta) {
+  if (!els.feedbackBar || !meta || !String(meta.answer || "").trim()) return;
+  lastResponseMeta = meta;
+  els.feedbackBar.hidden = false;
+  if (els.feedbackCorrectionRow) els.feedbackCorrectionRow.hidden = true;
+  if (els.feedbackCorrectionInput) els.feedbackCorrectionInput.value = "";
+  if (els.feedbackUpBtn) els.feedbackUpBtn.classList.remove("is-active");
+  if (els.feedbackDownBtn) els.feedbackDownBtn.classList.remove("is-active");
+  setFeedbackButtonsDisabled(false);
+  setFeedbackStatus("");
 }
 
 function setAnswer(text, { streaming = false, empty = false } = {}) {
@@ -245,6 +293,7 @@ async function ask() {
   els.askBtn.disabled = true;
   setStatus("Retrieving…");
   setAnswer("", { streaming: true });
+  resetFeedbackUI();
   clearCitations();
   clearConfidence();
   els.tokensPanel.hidden = true;
@@ -294,10 +343,19 @@ async function ask() {
         } else if (payload.type === "error") {
           throw new Error(payload.detail || "Stream error");
         } else if (payload.type === "done") {
-          setAnswer(payload.answer || answer, { streaming: false });
+          const finalAnswer = payload.answer || answer;
+          setAnswer(finalAnswer, { streaming: false });
           renderConfidence(payload.confidence);
           renderCitations(payload.citations || []);
           renderTokens(payload.tokens);
+          showFeedbackBar({
+            query,
+            answer: finalAnswer,
+            use_case: useCase,
+            route: payload.route_mode || null,
+            tenant_id: "default",
+            user_id: "default",
+          });
           const n = (payload.citations || []).length;
           const parts = ["Done"];
           if (n) parts.push(`${n} source${n === 1 ? "" : "s"}`);
@@ -374,6 +432,57 @@ async function syncDocuments() {
   }
 }
 
+async function submitFeedback(rating, correction = null) {
+  if (!lastResponseMeta) return;
+  setFeedbackButtonsDisabled(true);
+  setFeedbackStatus("Saving feedback…");
+
+  try {
+    const response = await fetch("/v1/feedback", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        query: lastResponseMeta.query,
+        answer: lastResponseMeta.answer,
+        rating,
+        correction,
+        use_case: lastResponseMeta.use_case,
+        route: lastResponseMeta.route,
+        tenant_id: lastResponseMeta.tenant_id || "default",
+        user_id: lastResponseMeta.user_id || "default",
+      }),
+    });
+
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const detail =
+        typeof data.detail === "string"
+          ? data.detail
+          : `Feedback failed (${response.status})`;
+      setFeedbackStatus(detail, "error");
+      setFeedbackButtonsDisabled(false);
+      return;
+    }
+
+    if (els.feedbackCorrectionRow) els.feedbackCorrectionRow.hidden = true;
+    if (rating === "up") {
+      if (els.feedbackUpBtn) els.feedbackUpBtn.classList.add("is-active");
+      if (els.feedbackDownBtn) els.feedbackDownBtn.classList.remove("is-active");
+      setFeedbackStatus("Thanks — feedback saved.", "ok");
+    } else {
+      if (els.feedbackDownBtn) els.feedbackDownBtn.classList.add("is-active");
+      if (els.feedbackUpBtn) els.feedbackUpBtn.classList.remove("is-active");
+      const parts = ["Feedback saved"];
+      if (data.cache_invalidated) parts.push("Cache cleared");
+      if (data.memory_saved) parts.push("Correction saved to memory");
+      setFeedbackStatus(parts.join(" · "), "ok");
+    }
+  } catch (err) {
+    setFeedbackStatus(String(err.message || err), "error");
+    setFeedbackButtonsDisabled(false);
+  }
+}
+
 els.askBtn.addEventListener("click", ask);
 els.question.addEventListener("keydown", (e) => {
   if ((e.metaKey || e.ctrlKey) && e.key === "Enter") ask();
@@ -389,7 +498,36 @@ if (els.docFolderPath) {
     }
   });
 }
+if (els.feedbackUpBtn) {
+  els.feedbackUpBtn.addEventListener("click", () => {
+    submitFeedback("up", null);
+  });
+}
+if (els.feedbackDownBtn) {
+  els.feedbackDownBtn.addEventListener("click", () => {
+    if (!lastResponseMeta) return;
+    if (els.feedbackCorrectionRow) els.feedbackCorrectionRow.hidden = false;
+    els.feedbackDownBtn.classList.add("is-active");
+    if (els.feedbackCorrectionInput) els.feedbackCorrectionInput.focus();
+  });
+}
+if (els.feedbackSubmitDownBtn) {
+  els.feedbackSubmitDownBtn.addEventListener("click", () => {
+    const correction = (els.feedbackCorrectionInput?.value || "").trim() || null;
+    submitFeedback("down", correction);
+  });
+}
+if (els.feedbackCorrectionInput) {
+  els.feedbackCorrectionInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      const correction = els.feedbackCorrectionInput.value.trim() || null;
+      submitFeedback("down", correction);
+    }
+  });
+}
 
 setAnswer("", { empty: true });
+resetFeedbackUI();
 clearCitations();
 clearConfidence();

@@ -97,6 +97,25 @@
           </div>
         </div>
         <div id="answer" class="answer answer-md" data-empty="Ask a question to stream a grounded answer."></div>
+        <div id="feedbackBar" class="feedback-bar" hidden>
+          <div class="feedback-actions">
+            <button id="feedbackUpBtn" class="btn-feedback" type="button">👍 Helpful</button>
+            <button id="feedbackDownBtn" class="btn-feedback" type="button">👎 Needs fix</button>
+            <p id="feedbackStatus" class="status feedback-status" aria-live="polite"></p>
+          </div>
+          <div id="feedbackCorrectionRow" class="feedback-correction-row" hidden>
+            <input
+              id="feedbackCorrectionInput"
+              class="input feedback-input"
+              type="text"
+              autocomplete="off"
+              placeholder="Optional: share the correct answer or fix..."
+            />
+            <button id="feedbackSubmitDownBtn" class="btn btn-feedback-submit" type="button">
+              Submit
+            </button>
+          </div>
+        </div>
       </section>
 
       <section class="panel citations-panel" id="citationsPanel" hidden>

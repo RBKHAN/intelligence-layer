@@ -130,6 +130,8 @@ First boot downloads the ONNX embedding model into `/tmp`.
 - `GET /v1/cache/stats`
 - `POST /v1/sync` — body optional `{ "repos": ["org/repo"], "since_days": 90 }`
 - `POST /v1/sync/documents` — `{ "folder_path": "data/sample_pdfs", "extract_graph": true, "max_docs": null }`
+- `POST /v1/feedback` — `{ "query": "...", "answer": "...", "rating": "up" | "down", "correction": "..." }`
+- `GET /v1/feedback/stats` — `?tenant_id=default&limit=10`
 - `POST /v1/ask` — `{ "use_case": "auto" | "github" | "documents", "query": "...", "groq_api_key": "gsk_..." }`  
   (defaults to `"github"` on the API and `"auto"` in the Web UI; also accepts header `X-Groq-Api-Key`, falling back to server `GROQ_API_KEY`)
 
@@ -257,4 +259,47 @@ Invoke-RestMethod -Method Post `
     -ContentType "application/json" `
     -Body $askBody
 ```
+
+## Feedback Loop & Self-Correction (Step 3B)
+
+Users can rate answers with 👍 / 👎 and optionally submit a factual correction so stale cached replies are evicted and verified corrections are recalled on future queries:
+
+- **SQLite Feedback Store (`core/memory/feedback_store.py`)**: Persists tenant- and user-scoped feedback events in `data/feedback.db` (configurable via `FEEDBACK_DB_PATH`).
+- **Feedback API (`app/routes/feedback.py`)**:
+  - `POST /v1/feedback`:
+    - `rating: "up"` records approval without invalidating cache or writing to memory.
+    - `rating: "down"` invalidates the tenant's L1/L2 `SemanticCache` (`invalidate_tenant`) so stale answers are not re-served.
+    - Optional `correction` text is validated and PII-redacted through `SecurityGuardrail` (prompt injection or credential-exfiltration attempts return HTTP `400` without touching memory or the feedback store); valid corrections on `rating: "down"` are stored in `LongTermMemoryStore` under `category="user_correction"` scoped to `(tenant_id, user_id)`.
+  - `GET /v1/feedback/stats`: Returns tenant-scoped totals (`total`, `thumbs_up`, `thumbs_down`, `corrections_count`, `approval_rate`) and recent feedback items.
+- **Web UI Controls (`app/static/`)**: After an answer completes, a compact feedback bar appears beneath the Answer card with **👍 Helpful** and **👎 Needs fix** buttons; clicking **👎 Needs fix** reveals an optional correction input and **Submit** button, displaying live confirmation (`Cache cleared` / `Correction saved to memory`) or server guardrail error details.
+
+### PowerShell Examples
+
+Submit negative feedback with a correction:
+
+```powershell
+$fbBody = @{
+    tenant_id  = "default"
+    user_id    = "default"
+    query      = "What is the SLA in policy.pdf?"
+    answer     = "SLA is 99%."
+    rating     = "down"
+    correction = "SLA is 99.95% uptime per page 3."
+    use_case   = "documents"
+    route      = "hybrid_rag"
+} | ConvertTo-Json
+
+Invoke-RestMethod -Method Post `
+    -Uri "http://localhost:8080/v1/feedback" `
+    -ContentType "application/json" `
+    -Body $fbBody
+```
+
+Check tenant feedback stats:
+
+```powershell
+Invoke-RestMethod -Method Get `
+    -Uri "http://localhost:8080/v1/feedback/stats?tenant_id=default&limit=10"
+```
+
 
