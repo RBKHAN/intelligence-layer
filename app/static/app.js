@@ -13,13 +13,20 @@ const TYPE_LABELS = {
   Organization: "Organization",
   Branch: "Branch",
   Workflow: "Workflow",
+  Document: "Document",
+  Entity: "Entity",
 };
 
 const els = {
   groqKey: document.getElementById("groqKey"),
+  useCaseSelect: document.getElementById("useCaseSelect"),
   question: document.getElementById("question"),
   askBtn: document.getElementById("askBtn"),
   status: document.getElementById("status"),
+  docFolderPath: document.getElementById("docFolderPath"),
+  extractGraphCheckbox: document.getElementById("extractGraphCheckbox"),
+  syncDocsBtn: document.getElementById("syncDocsBtn"),
+  docSyncStatus: document.getElementById("docSyncStatus"),
   answer: document.getElementById("answer"),
   confidence: document.getElementById("confidence"),
   confidenceValue: document.getElementById("confidenceValue"),
@@ -69,6 +76,9 @@ function friendlyTitle(citation) {
   if (citation.entity_type === "Path" && id.includes(":")) {
     return id.split(":").slice(1).join(":");
   }
+  if (citation.entity_type === "Document" && id.startsWith("doc:")) {
+    return id.slice(4);
+  }
   if (citation.entity_type === "Commit" && id.length >= 7) {
     return id.slice(0, 7);
   }
@@ -81,6 +91,16 @@ function friendlyType(entityType) {
 
 function setStatus(text) {
   els.status.textContent = text || "";
+}
+
+function setDocSyncStatus(text, state = "") {
+  if (!els.docSyncStatus) return;
+  els.docSyncStatus.textContent = text || "";
+  if (state) {
+    els.docSyncStatus.dataset.state = state;
+  } else {
+    delete els.docSyncStatus.dataset.state;
+  }
 }
 
 function setAnswer(text, { streaming = false, empty = false } = {}) {
@@ -156,9 +176,11 @@ function renderCitations(citations) {
       const title = escapeHtml(friendlyTitle(c));
       const snippet = escapeHtml((c.snippet || "").trim());
       const url = c.url ? escapeHtml(c.url) : "";
+      const fallbackLabel =
+        c.entity_type === "Document" ? "Local document" : "No public link";
       const link = url
         ? `<a class="citation-link" href="${url}" target="_blank" rel="noopener noreferrer">Open on GitHub</a>`
-        : `<span class="citation-muted">No public link</span>`;
+        : `<span class="citation-muted">${fallbackLabel}</span>`;
       return `
         <article class="citation-card">
           <div class="citation-top">
@@ -233,10 +255,11 @@ async function ask() {
       headers["X-Groq-Api-Key"] = groqKey;
     }
 
+    const useCase = (els.useCaseSelect?.value || "auto").trim();
     const response = await fetch("/v1/ask/stream", {
       method: "POST",
       headers,
-      body: JSON.stringify({ use_case: "github", query, session_id: SESSION_ID }),
+      body: JSON.stringify({ use_case: useCase, query, session_id: SESSION_ID }),
     });
 
     if (!response.ok) {
@@ -298,10 +321,74 @@ async function ask() {
   }
 }
 
+async function syncDocuments() {
+  if (!els.docFolderPath || !els.syncDocsBtn) return;
+  const folderPath = els.docFolderPath.value.trim();
+  if (!folderPath) {
+    setDocSyncStatus("Enter a folder path to sync.", "error");
+    els.docFolderPath.focus();
+    return;
+  }
+
+  const extractGraph = Boolean(els.extractGraphCheckbox?.checked);
+  const originalLabel = els.syncDocsBtn.textContent;
+  els.syncDocsBtn.disabled = true;
+  els.syncDocsBtn.textContent = "Syncing...";
+  setDocSyncStatus("Syncing folder…");
+
+  try {
+    const response = await fetch("/v1/sync/documents", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        folder_path: folderPath,
+        extract_graph: extractGraph,
+      }),
+    });
+
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const detail =
+        typeof data.detail === "string"
+          ? data.detail
+          : `Sync failed (${response.status})`;
+      setDocSyncStatus(detail, "error");
+      return;
+    }
+
+    const files = data.files_processed ?? data.files_loaded ?? 0;
+    const skipped = data.files_skipped ?? 0;
+    const nodes = data.nodes_written ?? data.nodes_upserted ?? 0;
+    const edges = data.edges_written ?? data.edges_upserted ?? 0;
+    const chunks = data.chunks_upserted ?? 0;
+    const skippedNote = skipped ? ` (${skipped} skipped)` : "";
+    setDocSyncStatus(
+      `Synced ${files} file${files === 1 ? "" : "s"}${skippedNote} · ${nodes} nodes · ${edges} edges · ${chunks} chunks`,
+      "ok"
+    );
+  } catch (err) {
+    setDocSyncStatus(String(err.message || err), "error");
+  } finally {
+    els.syncDocsBtn.disabled = false;
+    els.syncDocsBtn.textContent = originalLabel;
+  }
+}
+
 els.askBtn.addEventListener("click", ask);
 els.question.addEventListener("keydown", (e) => {
   if ((e.metaKey || e.ctrlKey) && e.key === "Enter") ask();
 });
+if (els.syncDocsBtn) {
+  els.syncDocsBtn.addEventListener("click", syncDocuments);
+}
+if (els.docFolderPath) {
+  els.docFolderPath.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      syncDocuments();
+    }
+  });
+}
 
 setAnswer("", { empty: true });
 clearCitations();

@@ -368,3 +368,21 @@ def test_sync_documents_endpoint_happy_path_400_422_and_502(
         assert reset_calls == [True]
     finally:
         app.dependency_overrides.pop(get_document_sync_service, None)
+
+
+def test_ui_root_includes_scope_selector_and_documents_sync_controls() -> None:
+    client = TestClient(app)
+    resp = client.get("/")
+
+    assert resp.status_code == 200
+    html = resp.text
+    assert 'id="useCaseSelect"' in html
+    assert 'value="auto"' in html
+    assert 'value="github"' in html
+    assert 'value="documents"' in html
+    assert "Sync Documents Folder" in html
+    assert 'id="docFolderPath"' in html
+    assert 'id="extractGraphCheckbox"' in html
+    assert 'id="syncDocsBtn"' in html
+    assert 'id="docSyncStatus"' in html
+

@@ -29,6 +29,7 @@ Dockerfile.render / render.yaml   optional Render deploy (API + UI)
 app/                       FastAPI routes + DI + static UI
 core/                      ports, stores, clients, services, ontology registry
 packs/github/              github.v1 ontology, connector, mapper, recipes, prompts
+packs/documents/           dynamic documents loader, LLM graph extractor, sync, recipes
 tests/unit/                fakes-based unit tests
 ```
 
@@ -128,8 +129,9 @@ First boot downloads the ONNX embedding model into `/tmp`.
 - `GET /v1/ontologies/github`
 - `GET /v1/cache/stats`
 - `POST /v1/sync` — body optional `{ "repos": ["org/repo"], "since_days": 90 }`
-- `POST /v1/ask` — `{ "use_case": "github", "query": "...", "groq_api_key": "gsk_..." }`  
-  (or header `X-Groq-Api-Key`; falls back to server `GROQ_API_KEY`)
+- `POST /v1/sync/documents` — `{ "folder_path": "data/sample_pdfs", "extract_graph": true, "max_docs": null }`
+- `POST /v1/ask` — `{ "use_case": "auto" | "github" | "documents", "query": "...", "groq_api_key": "gsk_..." }`  
+  (defaults to `"github"` on the API and `"auto"` in the Web UI; also accepts header `X-Groq-Api-Key`, falling back to server `GROQ_API_KEY`)
 
 Example ask with your own Groq key:
 
@@ -196,3 +198,63 @@ Both `POST /v1/ask` and `POST /v1/ask/stream` (used by the web UI) now run throu
   "session_id": "sess-001",
   "user_id": "dev-alice"
 }
+```
+
+## Dynamic Documents Pack & Multi-Pack Routing (Step 3A)
+
+Intelligence Layer now supports arbitrary local document folders alongside GitHub repositories without adding heavy RAG frameworks (`pypdf` + `python-docx` + `fastembed` only, keeping memory within Render's 512MB free tier).
+
+### Module Layout (`packs/documents/`)
+
+- **`loader.py`**: Recursively scans a folder for `.pdf` (page-by-page via `pypdf`), `.docx` (paragraphs and tables via `python-docx`), `.txt`, `.md`, and `.csv`. Safely skips hidden files/directories, empty files, unsupported extensions, and unreadable files with warnings. Reuses `core/ingestion/chunker.py` with `[File: <rel_path> | Page: <n>]` (or `[File: <rel_path>]`) headers and deterministic chunk IDs.
+- **`extractor.py`**: Uses `LLMClient.complete(...)` with strict JSON-only output capped at `<= 1500` tokens (`estimate_tokens`) to extract deduplicated entities and relations, stripping accidental markdown fences and falling back cleanly to an empty result on parse or API errors.
+- **`sync.py`**: `DocumentSyncService` idempotently upserts nodes, edges, and document vector chunks via the existing `GraphStore`, `VectorStore`, and `Embedder` ports, then invalidates the tenant's `SemanticCache`.
+- **`recipes.py`**: Zero-LLM `link_document_entities(...)` matches explicit filenames, quoted/capitalized phrases, filtered tokens, and broad listing queries against `:Document` and `:Entity` nodes.
+
+### Schema-Free Neo4j Graph Model
+
+LLM-generated strings are never interpolated into Cypher labels or relationship types. Every document node and edge carries `tenant_id` and `source_pack="documents"`:
+
+- **`:Document`** (`entity_id="doc:<posix_rel_path>"`, `path`, `title`, `extension`, `page_count`)
+- **`:Entity`** (`entity_id="ent:<slug>"`, `name`, `slug`, `category` storing the inferred entity type, `summary`)
+- **`:MENTIONS`** (`:Document -> :Entity`)
+- **`:RELATES_TO`** (`:Entity -> :Entity`, with `relation` stored as a relationship property)
+
+### Multi-Pack `use_case` Routing
+
+`POST /v1/ask` and `POST /v1/ask/stream` accept `use_case` in `{"auto", "github", "documents"}` (default `"github"` on the API for backwards compatibility; `"auto"` in the Web UI Scope selector):
+
+- **`github`**: Uses the GitHub ontology and `packs/github/recipes.py`.
+- **`documents`**: Uses `link_document_entities`, scopes vector retrieval to document chunks, and applies a document-grounded prompt instructing inline `[File | Page/Section]` citations.
+- **`auto`**: Zero-LLM deterministic routing (`select_pack`) scores document vs. GitHub signals and routes to `"documents"` when document signals exceed GitHub signals (defaulting to `"github"` when ambiguous).
+
+### PowerShell Examples
+
+Sync a local documents folder:
+
+```powershell
+$body = @{
+    folder_path   = "data/sample_pdfs"
+    extract_graph = $true
+} | ConvertTo-Json
+
+Invoke-RestMethod -Method Post `
+    -Uri "http://localhost:8080/v1/sync/documents" `
+    -ContentType "application/json" `
+    -Body $body
+```
+
+Ask a question against synced documents (or with `use_case = "auto"`):
+
+```powershell
+$askBody = @{
+    use_case = "documents"
+    query    = "Summarize the key obligations in contract.pdf"
+} | ConvertTo-Json
+
+Invoke-RestMethod -Method Post `
+    -Uri "http://localhost:8080/v1/ask" `
+    -ContentType "application/json" `
+    -Body $askBody
+```
+

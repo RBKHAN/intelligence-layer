@@ -17,25 +17,37 @@
     <main class="shell">
       <header class="brand">
         <p class="brand-mark">Intelligence Layer</p>
-        <p class="brand-sub">GitHub context, retrieved — not dumped.</p>
+        <p class="brand-sub">GitHub &amp; document context, retrieved — not dumped.</p>
       </header>
 
       <section class="panel ask-panel">
-        <label class="field-label" for="groqKey">Groq API key</label>
-        <input
-          id="groqKey"
-          class="input"
-          type="password"
-          autocomplete="off"
-          placeholder="gsk_… (stored only in this browser)"
-        />
+        <div class="field-row">
+          <div class="field-group">
+            <label class="field-label" for="groqKey">Groq API key</label>
+            <input
+              id="groqKey"
+              class="input"
+              type="password"
+              autocomplete="off"
+              placeholder="gsk_… (optional; stored only in this browser)"
+            />
+          </div>
+          <div class="field-group scope-group">
+            <label class="field-label" for="useCaseSelect">Scope</label>
+            <select id="useCaseSelect" class="input select">
+              <option value="auto" selected>Auto</option>
+              <option value="github">GitHub</option>
+              <option value="documents">Documents</option>
+            </select>
+          </div>
+        </div>
 
         <label class="field-label" for="question">Question</label>
         <textarea
           id="question"
           class="textarea"
           rows="4"
-          placeholder="e.g. What files exist in AI-Dietician-Server?"
+          placeholder="e.g. What files exist in owner/repo? Or summarize contract.pdf"
         ></textarea>
 
         <div class="actions">
@@ -43,6 +55,35 @@
           <p id="status" class="status" aria-live="polite"></p>
         </div>
       </section>
+
+      <details class="panel sync-docs-panel" id="syncDocsPanel">
+        <summary class="sync-docs-summary">
+          <span class="section-title sync-docs-title">Sync Documents Folder</span>
+          <span class="sync-docs-hint">.pdf · .docx · .txt · .md · .csv</span>
+        </summary>
+        <div class="sync-docs-body">
+          <label class="field-label" for="docFolderPath">Folder path</label>
+          <input
+            id="docFolderPath"
+            class="input"
+            type="text"
+            autocomplete="off"
+            placeholder="data/sample_pdfs"
+          />
+
+          <label class="checkbox-row" for="extractGraphCheckbox">
+            <input id="extractGraphCheckbox" type="checkbox" checked />
+            <span>Extract Graph (LLM)</span>
+          </label>
+
+          <div class="actions">
+            <button id="syncDocsBtn" class="btn btn-secondary" type="button">
+              Sync Documents
+            </button>
+            <p id="docSyncStatus" class="status" aria-live="polite"></p>
+          </div>
+        </div>
+      </details>
 
       <section class="panel answer-panel">
         <div class="answer-header">
@@ -60,7 +101,7 @@
 
       <section class="panel citations-panel" id="citationsPanel" hidden>
         <h2 class="section-title">Sources</h2>
-        <p class="citations-lead">Grounded in these synced GitHub snippets</p>
+        <p class="citations-lead">Grounded in these synced snippets</p>
         <div id="citations" class="citations"></div>
       </section>
 
