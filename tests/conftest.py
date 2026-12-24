@@ -1,5 +1,10 @@
 from __future__ import annotations
 
+import os
+
+os.environ["LANGSMITH_TRACING"] = "false"
+os.environ["LANGCHAIN_TRACING_V2"] = "false"
+
 from pathlib import Path
 
 import pytest
