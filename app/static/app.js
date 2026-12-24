@@ -69,6 +69,14 @@ function escapeHtml(text) {
     .replaceAll('"', "&quot;");
 }
 
+function cleanSnippetText(raw) {
+  return String(raw || "")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 function renderMarkdown(text) {
   if (!text) return "";
   if (window.marked) {
@@ -154,17 +162,18 @@ function showFeedbackBar(meta) {
 function setAnswer(text, { streaming = false, empty = false } = {}) {
   els.answer.classList.toggle("streaming", streaming);
   if (empty) {
-    els.answer.innerHTML = "";
+    els.answer.replaceChildren();
     els.answer.dataset.empty = "Ask a question to stream a grounded answer.";
     return;
   }
   delete els.answer.dataset.empty;
-  els.answer.innerHTML = renderMarkdown(text);
+  const parsed = new DOMParser().parseFromString(renderMarkdown(text), "text/html");
+  els.answer.replaceChildren(...Array.from(parsed.body.childNodes));
 }
 
 function clearCitations() {
   els.citationsPanel.hidden = true;
-  els.citations.innerHTML = "";
+  els.citations.replaceChildren();
 }
 
 function clearConfidence() {
@@ -218,30 +227,58 @@ function renderCitations(citations) {
   }
 
   els.citationsPanel.hidden = false;
-  els.citations.innerHTML = items
-    .map((c, i) => {
-      const type = escapeHtml(friendlyType(c.entity_type));
-      const title = escapeHtml(friendlyTitle(c));
-      const snippet = escapeHtml((c.snippet || "").trim());
-      const url = c.url ? escapeHtml(c.url) : "";
-      const fallbackLabel =
+  const fragment = document.createDocumentFragment();
+  items.forEach((c, i) => {
+    const card = document.createElement("article");
+    card.className = "citation-card";
+
+    const top = document.createElement("div");
+    top.className = "citation-top";
+
+    const idxSpan = document.createElement("span");
+    idxSpan.className = "citation-index";
+    idxSpan.textContent = String(i + 1);
+
+    const typeSpan = document.createElement("span");
+    typeSpan.className = "citation-type";
+    typeSpan.textContent = friendlyType(c.entity_type);
+
+    top.append(idxSpan, typeSpan);
+    card.appendChild(top);
+
+    const heading = document.createElement("h3");
+    heading.className = "citation-title";
+    heading.textContent = friendlyTitle(c);
+    card.appendChild(heading);
+
+    const snippet = cleanSnippetText(c.snippet);
+    if (snippet) {
+      const snippetEl = document.createElement("p");
+      snippetEl.className = "citation-snippet";
+      snippetEl.textContent = snippet;
+      card.appendChild(snippetEl);
+    }
+
+    const url = (c.url || "").trim();
+    if (url && /^https?:\/\//i.test(url)) {
+      const anchor = document.createElement("a");
+      anchor.className = "citation-link";
+      anchor.href = url;
+      anchor.target = "_blank";
+      anchor.rel = "noopener noreferrer";
+      anchor.textContent = "Open on GitHub";
+      card.appendChild(anchor);
+    } else {
+      const muted = document.createElement("span");
+      muted.className = "citation-muted";
+      muted.textContent =
         c.entity_type === "Document" ? "Local document" : "No public link";
-      const link = url
-        ? `<a class="citation-link" href="${url}" target="_blank" rel="noopener noreferrer">Open on GitHub</a>`
-        : `<span class="citation-muted">${fallbackLabel}</span>`;
-      return `
-        <article class="citation-card">
-          <div class="citation-top">
-            <span class="citation-index">${i + 1}</span>
-            <span class="citation-type">${type}</span>
-          </div>
-          <h3 class="citation-title">${title}</h3>
-          ${snippet ? `<p class="citation-snippet">${snippet}</p>` : ""}
-          ${link}
-        </article>
-      `;
-    })
-    .join("");
+      card.appendChild(muted);
+    }
+
+    fragment.appendChild(card);
+  });
+  els.citations.replaceChildren(fragment);
 }
 
 function renderTokens(tokens) {

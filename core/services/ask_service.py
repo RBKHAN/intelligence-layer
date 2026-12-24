@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 import inspect
+from pathlib import PurePosixPath
 import re
 from typing import Any
 
@@ -59,6 +60,211 @@ _DOC_PAGE_HEADER_RE = re.compile(
     re.IGNORECASE,
 )
 
+_DOC_FILE_HEADER_RE = re.compile(
+    r"\[File:\s*([^|\]]+?)\s*(?:\||\])",
+    re.IGNORECASE,
+)
+
+_DOC_EXT_MATCH_RE = re.compile(
+    r"\.(?:pdf|docx|txt|md|csv)(?![A-Za-z0-9_-])",
+    re.IGNORECASE,
+)
+
+_DOC_SEGMENT_BREAK_RE = re.compile(r'[,;:"\'()\[\]?!]+')
+
+_DOC_FILENAME_STOP_PREFIXES = frozenset(
+    {
+        "a",
+        "about",
+        "an",
+        "analyze",
+        "and",
+        "are",
+        "between",
+        "check",
+        "compare",
+        "difference",
+        "differences",
+        "do",
+        "does",
+        "explain",
+        "for",
+        "from",
+        "in",
+        "is",
+        "list",
+        "of",
+        "on",
+        "or",
+        "read",
+        "show",
+        "summarize",
+        "the",
+        "to",
+        "versus",
+        "vs",
+        "what",
+        "which",
+        "with",
+    }
+)
+
+
+def _extract_named_document_files(query: str) -> list[str]:
+    """Extract distinct document filenames (including spaced names) mentioned in ``query``."""
+    text = query or ""
+    seen: set[str] = set()
+    files: list[str] = []
+    prev_end = 0
+
+    for match in _DOC_EXT_MATCH_RE.finditer(text):
+        ext = match.group(0)
+        segment = text[prev_end : match.start()]
+        prev_end = match.end()
+
+        # Trim everything before the last hard delimiter (comma, quote, paren, etc.)
+        tail = _DOC_SEGMENT_BREAK_RE.split(segment)[-1]
+        if not tail or tail[-1].isspace():
+            continue
+
+        tokens = tail.replace("\\", "/").split()
+        if not tokens:
+            continue
+
+        # Always keep the stem token attached to the extension, then walk left up to 4 words
+        kept = [tokens[-1]]
+        for tok in reversed(tokens[:-1]):
+            if len(kept) >= 5:
+                break
+            cleaned_tok = tok.rstrip(".,;:").lower()
+            if cleaned_tok in _DOC_FILENAME_STOP_PREFIXES:
+                break
+            kept.append(tok)
+        kept.reverse()
+
+        candidate = (" ".join(kept) + ext).strip()
+        key = candidate.lower()
+        if candidate and key not in seen:
+            seen.add(key)
+            files.append(candidate)
+
+    return files
+
+
+def _normalize_doc_name(value: str) -> str:
+    cleaned = (value or "").strip().replace("\\", "/")
+    if cleaned.lower().startswith("doc:"):
+        cleaned = cleaned[4:]
+    return cleaned.strip().lower()
+
+
+def _chunk_file_candidates(chunk: EvidenceChunk) -> list[str]:
+    candidates: list[str] = []
+    meta = getattr(chunk, "metadata", None)
+    if isinstance(meta, dict):
+        for key in ("source", "file_name", "document", "title"):
+            val = meta.get(key)
+            if isinstance(val, str) and val.strip():
+                candidates.append(val)
+    if chunk.title:
+        candidates.append(chunk.title)
+    if chunk.entity_id:
+        candidates.append(chunk.entity_id)
+    header_match = _DOC_FILE_HEADER_RE.search(chunk.text or "")
+    if header_match:
+        candidates.append(header_match.group(1))
+    return candidates
+
+
+def _match_chunk_to_named_file(chunk: EvidenceChunk, named_files: list[str]) -> str | None:
+    chunk_norms = [_normalize_doc_name(c) for c in _chunk_file_candidates(chunk) if c]
+    chunk_bases = [PurePosixPath(c).name for c in chunk_norms if c]
+    for named in named_files:
+        target = _normalize_doc_name(named)
+        target_base = PurePosixPath(target).name
+        for cand, cand_base in zip(chunk_norms, chunk_bases, strict=True):
+            if (
+                cand == target
+                or cand_base == target_base
+                or cand.endswith(f"/{target}")
+                or target.endswith(f"/{cand}")
+            ):
+                return named
+    return None
+
+
+def _select_balanced_multidoc_chunks(
+    chunks: list[EvidenceChunk],
+    named_files: list[str],
+    top_k: int,
+) -> list[EvidenceChunk]:
+    """Round-robin select chunks across named documents, then fill remaining slots by score."""
+    if top_k <= 0 or not chunks:
+        return []
+
+    def _score_key(item: tuple[int, EvidenceChunk]) -> tuple[float, int]:
+        idx, chunk = item
+        score = float(chunk.score) if chunk.score is not None else 0.0
+        return (-score, idx)
+
+    deduped: list[EvidenceChunk] = []
+    seen_ids: set[str] = set()
+    for chunk in chunks:
+        if chunk.chunk_id in seen_ids:
+            continue
+        seen_ids.add(chunk.chunk_id)
+        deduped.append(chunk)
+
+    buckets: dict[str, list[EvidenceChunk]] = {name: [] for name in named_files}
+    unmatched: list[EvidenceChunk] = []
+    for chunk in deduped:
+        matched = _match_chunk_to_named_file(chunk, named_files)
+        if matched is not None:
+            buckets[matched].append(chunk)
+        else:
+            unmatched.append(chunk)
+
+    for name in named_files:
+        buckets[name] = [
+            c for _, c in sorted(enumerate(buckets[name]), key=_score_key)
+        ]
+
+    selected: list[EvidenceChunk] = []
+    selected_ids: set[str] = set()
+    cursors = {name: 0 for name in named_files}
+
+    while len(selected) < top_k:
+        progressed = False
+        for name in named_files:
+            bucket = buckets[name]
+            idx = cursors[name]
+            if idx < len(bucket):
+                chunk = bucket[idx]
+                cursors[name] = idx + 1
+                if chunk.chunk_id not in selected_ids:
+                    selected.append(chunk)
+                    selected_ids.add(chunk.chunk_id)
+                    progressed = True
+                    if len(selected) >= top_k:
+                        break
+        if not progressed:
+            break
+
+    if len(selected) < top_k:
+        remaining = [
+            c
+            for _, c in sorted(
+                enumerate([c for c in deduped if c.chunk_id not in selected_ids]),
+                key=_score_key,
+            )
+        ]
+        for chunk in remaining:
+            selected.append(chunk)
+            if len(selected) >= top_k:
+                break
+
+    return selected
+
 
 class AskService:
     def __init__(
@@ -77,7 +283,7 @@ class AskService:
         short_term: ShortTermMemoryManager | None = None,
         long_term: LongTermMemoryStore | None = None,
         sync_fn: Callable[[list[str] | None], dict[str, Any]] | None = None,
-
+        vector_min_score: float = 0.0,
     ) -> None:
         if llm is None and llm_factory is None:
             raise ValueError("AskService requires llm or llm_factory")
@@ -94,6 +300,7 @@ class AskService:
         self._short_term = short_term
         self._long_term = long_term
         self._sync_fn = sync_fn
+        self._vector_min_score = max(0.0, float(vector_min_score))
 
     @traced("ask_pipeline", run_type="chain")
     def ask(self, request: AskRequest) -> AskResponse:
@@ -245,7 +452,30 @@ class AskService:
             "tokens": tokens.model_dump(),
         }
 
-    def _query_vectors(
+    def _filter_vector_chunks(
+        self,
+        chunks: list[EvidenceChunk],
+        *,
+        pack: str,
+    ) -> list[EvidenceChunk]:
+        filtered = chunks
+        if pack == "documents":
+            doc_chunks = [
+                c
+                for c in filtered
+                if c.entity_type == "Document" or c.entity_id.startswith("doc:")
+            ]
+            if doc_chunks or any(c.entity_type for c in filtered):
+                filtered = doc_chunks
+        if self._vector_min_score > 0.0:
+            filtered = [
+                c
+                for c in filtered
+                if c.score is None or float(c.score) >= self._vector_min_score
+            ]
+        return filtered
+
+    def _raw_vector_query(
         self,
         embedding: list[float],
         *,
@@ -259,15 +489,55 @@ class AskService:
             if "source_pack" in params:
                 kwargs["source_pack"] = "documents"
         chunks = self._vectors.query(self._tenant_id, embedding, **kwargs)
-        if pack == "documents":
-            doc_chunks = [
-                c
-                for c in chunks
-                if c.entity_type == "Document" or c.entity_id.startswith("doc:")
-            ]
-            if doc_chunks or any(c.entity_type for c in chunks):
-                return doc_chunks
-        return chunks
+        return self._filter_vector_chunks(chunks, pack=pack)
+
+    def _query_vectors(
+        self,
+        embedding: list[float],
+        *,
+        entity_ids: list[str] | None,
+        top_k: int,
+        pack: str,
+        query: str | None = None,
+    ) -> list[EvidenceChunk]:
+        named_files = (
+            _extract_named_document_files(query or "")
+            if pack == "documents" and query
+            else []
+        )
+        if len(named_files) >= 2:
+            pool_k = max(top_k * 3, len(named_files) * 4)
+            candidates = self._raw_vector_query(
+                embedding,
+                entity_ids=entity_ids,
+                top_k=pool_k,
+                pack=pack,
+            )
+            matched_files = {
+                matched
+                for c in candidates
+                if (matched := _match_chunk_to_named_file(c, named_files)) is not None
+            }
+            if entity_ids is not None and len(matched_files) < len(named_files):
+                broad = self._raw_vector_query(
+                    embedding,
+                    entity_ids=None,
+                    top_k=pool_k,
+                    pack=pack,
+                )
+                seen_ids = {c.chunk_id for c in candidates}
+                for chunk in broad:
+                    if chunk.chunk_id not in seen_ids:
+                        candidates.append(chunk)
+                        seen_ids.add(chunk.chunk_id)
+            return _select_balanced_multidoc_chunks(candidates, named_files, top_k)
+
+        return self._raw_vector_query(
+            embedding,
+            entity_ids=entity_ids,
+            top_k=top_k,
+            pack=pack,
+        )
 
     def _link_for_pack(self, pack: str, query: str) -> list[GraphNode]:
         if pack == "documents":
@@ -331,6 +601,7 @@ class AskService:
             entity_ids=entity_ids or None,
             top_k=4,
             pack=pack,
+            query=query,
         )
         if not evidence:
             evidence = self._query_vectors(
@@ -338,6 +609,7 @@ class AskService:
                 entity_ids=None,
                 top_k=4,
                 pack=pack,
+                query=query,
             )
 
         if not evidence and not graph_nodes:
@@ -488,6 +760,7 @@ class AskService:
                 entity_ids=entity_ids,
                 top_k=4,
                 pack=active_pack,
+                query=request.query,
             )
             captured_chunks.extend(chunks)
             return [
@@ -556,6 +829,7 @@ class AskService:
             router=self._router,
             short_term=self._short_term,
             long_term=self._long_term,
+            min_relevance_score=self._vector_min_score if self._vector_min_score > 0.0 else 0.35,
         )
         res = agent.run(
             tenant_id=self._tenant_id,

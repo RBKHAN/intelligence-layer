@@ -196,6 +196,7 @@ def get_ask_service() -> AskService:
         short_term=get_short_term_memory(),
         long_term=get_long_term_memory(),
         sync_fn=lambda repos: get_sync_service().sync(SyncRequest(repos=repos)).model_dump(),
+        vector_min_score=settings.vector_min_score,
     )
 
 @lru_cache
