@@ -10,6 +10,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.deps import get_github_client, get_graph_store
 from app.routes import build_api_router
+from app.routes.feedback import router as feedback_router
 
 logging.basicConfig(level=logging.INFO)
 
@@ -35,6 +36,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 app.include_router(build_api_router())
+app.include_router(feedback_router)
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 

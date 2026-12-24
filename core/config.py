@@ -57,6 +57,7 @@ class Settings(BaseSettings):
     pinecone_create_index: bool = True
     sync_since_days: int = 90
     ontology_dir: str = "packs"
+    feedback_db_path: str = "data/feedback.db"
 
 
 @lru_cache

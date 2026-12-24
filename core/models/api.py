@@ -1,4 +1,6 @@
-from pydantic import BaseModel, Field
+from typing import Literal
+
+from pydantic import BaseModel, Field, field_validator
 
 
 class SyncRequest(BaseModel):
@@ -79,3 +81,55 @@ class AskResponse(BaseModel):
     model_used: str | None = None
     retries_used: int = 0
     tool_events: list[str] = Field(default_factory=list)
+
+
+class FeedbackRequest(BaseModel):
+    query: str = Field(min_length=1)
+    answer: str = ""
+    rating: Literal["up", "down"]
+    correction: str | None = None
+    use_case: str | None = None
+    route: str | None = None
+    tenant_id: str = "default"
+    user_id: str = "default"
+
+    @field_validator("query")
+    @classmethod
+    def _validate_non_blank_query(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("query must not be blank")
+        return cleaned
+
+
+class FeedbackResponse(BaseModel):
+    feedback_id: str
+    rating: Literal["up", "down"]
+    cache_invalidated: bool
+    memory_saved: bool
+    created_at: str
+
+
+class FeedbackItem(BaseModel):
+    feedback_id: str
+    tenant_id: str
+    user_id: str
+    query: str
+    answer: str
+    rating: Literal["up", "down"]
+    correction: str | None = None
+    use_case: str | None = None
+    route: str | None = None
+    cache_invalidated: bool = False
+    memory_saved: bool = False
+    created_at: str
+
+
+class FeedbackStatsResponse(BaseModel):
+    tenant_id: str
+    total: int
+    thumbs_up: int
+    thumbs_down: int
+    corrections_count: int
+    approval_rate: float
+    recent: list[FeedbackItem] = Field(default_factory=list)

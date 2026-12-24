@@ -21,6 +21,7 @@ from core.stores.pinecone_store import PineconeVectorStore
 
 
 from core.memory import LongTermMemoryStore, ShortTermMemoryManager
+from core.memory.feedback_store import SQLiteFeedbackStore
 from core.optimization.router import QueryRouter
 from packs.documents.extractor import DynamicGraphExtractor
 from packs.documents.sync import DocumentSyncService
@@ -213,6 +214,12 @@ def get_long_term_memory() -> LongTermMemoryStore:
         db_path="./data/long_term_memory.db",
         embed_fn=get_embedder().embed_query,
     )
+
+
+@lru_cache
+def get_feedback_store() -> SQLiteFeedbackStore:
+    settings = get_settings()
+    return SQLiteFeedbackStore(db_path=settings.feedback_db_path)
 
 def get_registry() -> OntologyRegistry:
     return get_ontology_registry()
