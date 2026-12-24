@@ -62,8 +62,18 @@ _TASK_RE = re.compile(
 )
 
 _GRAPH_ONLY_RE = re.compile(
-    r"\b(how\s+many|count|list\s+(all\s+)?(files|paths|commits|repos?|branches|workflows)|"
-    r"who\s+(authored|opened|owns)|which\s+workflows?\s+failed|latest\s+commits?)\b",
+    r"\b("
+    r"how\s+many|"
+    r"count|"
+    r"(?:list|show)\s+(?:all\s+|me\s+(?:the\s+|all\s+)?)?"
+    r"(?:synced\s+|uploaded\s+|indexed\s+|available\s+)?"
+    r"(?:files|paths|commits|repos?|branches|workflows|documents?|docs?|pdfs?)|"
+    r"(?:what|which)\s+(?:files|documents?|docs?|pdfs?)\s+"
+    r"(?:are\s+(?:synced|uploaded|indexed|available|stored)|do\s+we\s+have|exist)|"
+    r"who\s+(authored|opened|owns)|"
+    r"which\s+workflows?\s+failed|"
+    r"latest\s+commits?"
+    r")\b",
     re.IGNORECASE,
 )
 

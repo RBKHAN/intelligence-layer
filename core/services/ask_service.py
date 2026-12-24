@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 import inspect
+import re
 from typing import Any
 
 from core.models.api import (
@@ -45,9 +46,17 @@ LLMFactory = Callable[[str | None], LLMClient]
 _DOCUMENT_SYSTEM_PROMPT = (
     "You are a concise, grounded document intelligence assistant. "
     "Answer ONLY using facts present in the provided graph context and document excerpts. "
-    "Cite sources inline using [File | Page/Section] from the context headers. "
+    "Cite only real filenames that appear in the context, adding the page number only when "
+    "explicitly shown in a snippet (for example, (AdaptiveRetrieval.pdf, p. 4), or "
+    "(AdaptiveRetrieval.pdf) when listing documents). "
+    "Never emit internal node prefixes like Document:doc: or placeholder template labels. "
     "Avoid fabricating or extrapolating details not supported by the context; "
     "if the context is insufficient, clearly state what is missing."
+)
+
+_DOC_PAGE_HEADER_RE = re.compile(
+    r"\[File:\s*([^|\]]+?)\s*\|\s*Page:\s*(\d+)(?:\s*\|[^\]]*)?\]",
+    re.IGNORECASE,
 )
 
 
@@ -142,7 +151,10 @@ class AskService:
         tokens = self._build_token_breakdown(bundle, provider_usage)
         response = AskResponse(
             answer=answer,
-            citations=self._citations_from_evidence(evidence),
+            citations=self._citations_from_evidence(
+                evidence,
+                graph_nodes=linked if prepared.get("pack") == "documents" else None,
+            ),
             confidence=self._confidence(evidence, linked),
             graph_path=graph_paths[:10],
             tokens=tokens,
@@ -205,7 +217,10 @@ class AskService:
         if self._guardrail is not None:
             answer = self._guardrail.inspect_output(answer).sanitized_text
         tokens = self._build_token_breakdown(bundle, provider_usage)
-        citations = self._citations_from_evidence(evidence)
+        citations = self._citations_from_evidence(
+            evidence,
+            graph_nodes=linked if prepared.get("pack") == "documents" else None,
+        )
         confidence = self._confidence(evidence, linked)
         response = AskResponse(
             answer=answer,
@@ -400,6 +415,7 @@ class AskService:
             )
         return {
             "empty": False,
+            "pack": pack,
             "bundle": bundle,
             "clean_query": query,
             "cache_key": cache_key,
@@ -425,6 +441,7 @@ class AskService:
         captured_chunks: list[EvidenceChunk] = []
         captured_paths: list[str] = []
         captured_linked: list[GraphNode] = []
+        captured_nodes: list[GraphNode] = []
         usage_holder: list[LLMUsage] = []
         one_hop_types = {"Document"} if active_pack == "documents" else {"Repository", "Path"}
 
@@ -449,6 +466,7 @@ class AskService:
                         seen.add(key)
                         nodes.append(n)
                 paths.extend(exp_paths)
+            captured_nodes.extend(nodes)
             captured_paths.extend(paths)
             return {
                 "linked": [EntityRecord(n.entity_type, n.entity_id, n.properties) for n in linked],
@@ -549,7 +567,15 @@ class AskService:
 
         return AskResponse(
             answer=res.answer,
-            citations=self._citations_from_evidence(captured_chunks),
+            citations=self._citations_from_evidence(
+                captured_chunks,
+                graph_nodes=(
+                    [*captured_linked, *captured_nodes]
+                    if active_pack == "documents"
+                    else None
+                ),
+                route_mode=res.mode,
+            ),
             confidence=(
                 1.0
                 if res.mode in {"chitchat", "agent_task"}
@@ -716,14 +742,76 @@ class AskService:
         )
 
     @staticmethod
-    def _citations_from_evidence(evidence: list[EvidenceChunk]) -> list[Citation]:
+    def _clean_doc_title(
+        raw_title: str | None,
+        entity_id: str,
+        *,
+        page: int | None = None,
+    ) -> str:
+        base = (raw_title or "").strip()
+        if base.startswith("doc:"):
+            base = base[4:]
+        if not base:
+            base = entity_id[4:] if entity_id.startswith("doc:") else entity_id
+        if page is not None:
+            suffix = f"(p. {page})"
+            if suffix not in base:
+                return f"{base} {suffix}"
+        return base
+
+    @classmethod
+    def _citations_from_evidence(
+        cls,
+        evidence: list[EvidenceChunk],
+        *,
+        graph_nodes: list[GraphNode] | None = None,
+        route_mode: str | None = None,
+    ) -> list[Citation]:
         citations: list[Citation] = []
-        seen: set[str] = set()
+        seen_chunk_ids: set[str] = set()
+        seen_doc_keys: set[tuple[str, str, int | None]] = set()
+        docs_with_snippets: set[str] = {
+            c.entity_id
+            for c in evidence
+            if c.entity_type == "Document" and (c.text or "").strip()
+        }
+
         for chunk in evidence:
-            key = chunk.chunk_id
-            if key in seen:
+            if chunk.entity_type == "Document":
+                snippet_raw = (chunk.text or "").strip()
+                if not snippet_raw and chunk.entity_id in docs_with_snippets:
+                    continue
+                match = _DOC_PAGE_HEADER_RE.search(snippet_raw)
+                page = int(match.group(2)) if match else None
+                header_name = match.group(1).strip() if match else None
+                key = (chunk.entity_type, chunk.entity_id, page)
+                if key in seen_doc_keys:
+                    continue
+                seen_doc_keys.add(key)
+                title = cls._clean_doc_title(
+                    chunk.title or header_name,
+                    chunk.entity_id,
+                    page=page,
+                )
+                snippet = (
+                    (snippet_raw[:240] + "…")
+                    if len(snippet_raw) > 240
+                    else (snippet_raw or None)
+                )
+                citations.append(
+                    Citation(
+                        entity_type=chunk.entity_type,
+                        entity_id=chunk.entity_id,
+                        title=title,
+                        url=chunk.url,
+                        snippet=snippet,
+                    )
+                )
                 continue
-            seen.add(key)
+
+            if chunk.chunk_id in seen_chunk_ids:
+                continue
+            seen_chunk_ids.add(chunk.chunk_id)
             citations.append(
                 Citation(
                     entity_type=chunk.entity_type,
@@ -733,6 +821,36 @@ class AskService:
                     snippet=(chunk.text[:240] + "…") if len(chunk.text) > 240 else chunk.text,
                 )
             )
+
+        if graph_nodes:
+            for node in graph_nodes:
+                if node.entity_type != "Document":
+                    continue
+                if node.entity_id in docs_with_snippets:
+                    continue
+                key = ("Document", node.entity_id, None)
+                if key in seen_doc_keys:
+                    continue
+                if route_mode != "graph_only" and any(
+                    k[0] == "Document" and k[1] == node.entity_id for k in seen_doc_keys
+                ):
+                    continue
+                seen_doc_keys.add(key)
+                raw_title = (
+                    node.properties.get("path")
+                    or node.properties.get("title")
+                    or node.entity_id
+                )
+                citations.append(
+                    Citation(
+                        entity_type="Document",
+                        entity_id=node.entity_id,
+                        title=cls._clean_doc_title(str(raw_title), node.entity_id),
+                        url=None,
+                        snippet=None,
+                    )
+                )
+
         return citations
 
     @staticmethod
