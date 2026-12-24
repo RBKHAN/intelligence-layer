@@ -57,28 +57,29 @@ def chitchat_reply(query: str) -> str:
     if re.search(r"thank|thx", text):
         return (
             "You're welcome.\n\n"
-            "Ask me about a synced GitHub repo — commits, files, ownership, or workflows."
+            "Ask me about your synced GitHub repositories or synced documents anytime."
         )
     if re.search(r"bye|goodbye|see\s*ya", text):
-        return "Goodbye — come back anytime with a GitHub question."
+        return "Goodbye — come back anytime with a GitHub or document question."
     if re.search(r"who\s*are\s*you|what\s*are\s*you|what\s*can\s*you\s*do|help|about", text):
         return (
             "## Intelligence Layer\n\n"
-            "I answer questions about **synced GitHub data** using a knowledge graph + retrieved evidence "
-            "(not by dumping whole repos into the model).\n\n"
+            "I answer questions about your **synced GitHub repositories and synced documents** "
+            "using a knowledge graph + retrieved evidence "
+            "(not by dumping whole repos or files into the model).\n\n"
             "Try asking:\n"
             "- What files exist in `owner/repo`?\n"
-            "- Were there commits recently?\n"
             "- Did any workflows fail?\n"
+            "- List all synced documents or summarize `contract.pdf`.\n"
         )
     if re.search(r"how\s*are\s*you|what'?s\s*up", text):
         return (
             "Doing well — ready when you are.\n\n"
-            "Ask about a synced repository, commits, files, or CI."
+            "Ask about your synced GitHub repositories, commits, CI, or synced documents."
         )
     # default greeting
     return (
-        "Hello — I can help with your **synced GitHub context**.\n\n"
-        "Ask about a repo, commits, files, ownership, or workflows. "
+        "Hello — I can help with your **synced GitHub repositories and synced documents**.\n\n"
+        "Ask about repos, commits, ownership, workflows, or uploaded PDFs, DOCX, Markdown, and text files. "
         "Casual chat like this skips retrieval so we don’t waste tokens."
     )

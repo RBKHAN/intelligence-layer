@@ -124,6 +124,56 @@ class StructureAwareRecursiveChunker:
                 sections.append((title, body))
         return sections
 
+    @staticmethod
+    def _snap_overlap_tail(text: str, overlap: int) -> str:
+        """Return up to ``overlap`` trailing chars snapped forward to a word boundary."""
+        if overlap <= 0 or not text:
+            return ""
+        start = max(0, len(text) - overlap)
+        if start == 0:
+            return text.lstrip()
+        raw_tail = text[start:]
+        if text[start - 1].isspace() or text[start].isspace():
+            return raw_tail.lstrip()
+        ws_match = re.search(r"\s+", raw_tail)
+        if ws_match is None:
+            return ""
+        return raw_tail[ws_match.end() :].lstrip()
+
+    def _hard_slice_with_overlap(self, text: str) -> list[str]:
+        """Fallback character slicing with word-boundary overlap snapping and guaranteed progress."""
+        step = max(1, self.chunk_size - self.chunk_overlap)
+        chunks: list[str] = []
+        pos = 0
+        text_len = len(text)
+        while pos < text_len:
+            end = min(text_len, pos + self.chunk_size)
+            chunks.append(text[pos:end])
+            if end >= text_len:
+                break
+            next_pos = max(pos + 1, end - self.chunk_overlap)
+            if (
+                next_pos < end
+                and next_pos > 0
+                and not text[next_pos - 1].isspace()
+                and not text[next_pos].isspace()
+            ):
+                ws_match = re.search(r"\s+", text[next_pos:end])
+                if ws_match is not None:
+                    snapped = next_pos + ws_match.end()
+                    while snapped < end and text[snapped].isspace():
+                        snapped += 1
+                    if pos < snapped < end:
+                        next_pos = snapped
+            elif next_pos < end and text[next_pos].isspace():
+                snapped = next_pos
+                while snapped < end and text[snapped].isspace():
+                    snapped += 1
+                if pos < snapped < end:
+                    next_pos = snapped
+            pos = max(pos + 1, next_pos)
+        return chunks
+
     def _recursive_split(self, text: str, separators: list[str]) -> list[str]:
         if len(text) <= self.chunk_size:
             return [text]
@@ -132,9 +182,8 @@ class StructureAwareRecursiveChunker:
         rest = separators[1:]
 
         if sep == "":
-            # Final fallback: hard slice with overlap
-            step = max(1, self.chunk_size - self.chunk_overlap)
-            return [text[i : i + self.chunk_size] for i in range(0, len(text), step)]
+            # Final fallback: hard slice with word-boundary-aware overlap
+            return self._hard_slice_with_overlap(text)
 
         pieces = text.split(sep)
         if len(pieces) == 1:
@@ -150,7 +199,11 @@ class StructureAwareRecursiveChunker:
 
             if current:
                 merged.append(current)
-                overlap_tail = current[-self.chunk_overlap :] if self.chunk_overlap > 0 else ""
+                overlap_tail = (
+                    self._snap_overlap_tail(current, self.chunk_overlap)
+                    if self.chunk_overlap > 0
+                    else ""
+                )
                 candidate_with_overlap = f"{overlap_tail}{sep}{piece}" if overlap_tail else piece
                 if len(candidate_with_overlap) <= self.chunk_size:
                     current = candidate_with_overlap

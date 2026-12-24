@@ -389,6 +389,8 @@ def test_ui_root_includes_scope_selector_and_documents_sync_controls() -> None:
     assert 'id="extractGraphCheckbox"' in html
     assert 'id="syncDocsBtn"' in html
     assert 'id="docSyncStatus"' in html
+    assert "Naive context" in html
+    assert "Native context" not in html
 
 
 def test_router_document_listing_routes_to_graph_only_and_analytical_to_hybrid_rag() -> None:
@@ -514,4 +516,37 @@ def test_ask_service_deduplicates_document_citations_and_strips_doc_prefix(
         "policy.pdf",
     ]
     assert all(not (c.title or "").startswith("doc:") for c in listing_resp.citations)
+
+
+def test_ask_service_pack_aware_no_context_fallback_and_multipack_chitchat(
+    ontology_registry: OntologyRegistry,
+) -> None:
+    service = AskService(
+        tenant_id="t1",
+        ontology_registry=ontology_registry,
+        graph=_RecordingGraph([]),
+        vectors=_SourcePackAwareVectors([]),
+        embedder=_FakeEmbedder(),
+        llm=_CapturingLLM(),
+        router=QueryRouter(),
+    )
+
+    doc_fallback = service.ask(
+        AskRequest(use_case="documents", query="What does NonexistentSpec.pdf say about SLA?")
+    )
+    assert "## Couldn't find enough context" in doc_fallback.answer
+    assert "Sync Documents Folder" in doc_fallback.answer
+    assert "data/sample_pdfs" in doc_fallback.answer
+    assert "owner/repo" not in doc_fallback.answer
+
+    gh_fallback = service.ask(
+        AskRequest(use_case="github", query="What changed in unknown/missing-repo?")
+    )
+    assert "## Couldn't find enough context" in gh_fallback.answer
+    assert "owner/repo" in gh_fallback.answer
+
+    greeting = service.ask(AskRequest(use_case="auto", query="hello"))
+    assert greeting.route_mode == "chitchat"
+    assert "GitHub" in greeting.answer
+    assert "documents" in greeting.answer.lower()
 

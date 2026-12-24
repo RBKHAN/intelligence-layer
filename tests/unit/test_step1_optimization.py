@@ -48,6 +48,48 @@ class TestStep1OptimizationEngine(unittest.TestCase):
         self.assertTrue(chunks[0].text.startswith("[Repo: acme/api | File: README.md | Section: Overview]"))
         self.assertTrue(any("Section: Deployment" in c.text for c in chunks))
 
+    def test_recursive_chunker_overlap_snaps_to_word_boundary_and_handles_long_token(self) -> None:
+        prose = (
+            "Section intro explaining retrieval depth. "
+            "Figure 3 illustrates adaptive retrieval across dynamic document graphs. "
+            "Benchmark evaluations show lower latency and higher grounded precision across queries."
+        )
+        chunker = StructureAwareRecursiveChunker(chunk_size=95, chunk_overlap=25)
+        chunks = chunker.chunk_document(prose, source="paper.txt")
+        self.assertGreater(len(chunks), 1)
+        words_in_prose = set(prose.split())
+        for chunk in chunks:
+            body = chunk.text.split("\n", maxsplit=1)[1]
+            first_word = body.split()[0]
+            self.assertIn(
+                first_word,
+                words_in_prose,
+                f"Chunk body started mid-word: {body!r}",
+            )
+
+        # Hard-slice fallback on prose also snaps overlap to word boundaries
+        hard_chunker = StructureAwareRecursiveChunker(
+            chunk_size=55,
+            chunk_overlap=18,
+            separators=("",),
+        )
+        hard_chunks = hard_chunker.chunk_document(prose, source="paper.txt")
+        self.assertGreater(len(hard_chunks), 2)
+        for chunk in hard_chunks[1:]:
+            body = chunk.text.split("\n", maxsplit=1)[1]
+            first_word = body.split()[0]
+            self.assertIn(
+                first_word,
+                words_in_prose,
+                f"Hard-sliced chunk started mid-word: {body!r}",
+            )
+
+        # Whitespace-free long token/URL must terminate cleanly without error
+        long_token = "https://example.com/" + ("abcdefghij" * 25)
+        token_chunks = chunker.chunk_document(long_token, source="links.txt")
+        self.assertGreater(len(token_chunks), 1)
+        self.assertTrue(all(len(c.text) > 0 for c in token_chunks))
+
     def test_semantic_cache_l1_l2_ttl_and_invalidation(self) -> None:
         # Deterministic toy embeddings: workflow queries share nearly identical direction
         vectors = {

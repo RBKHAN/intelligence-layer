@@ -346,14 +346,20 @@ class AskService:
                 if linked_n == 0:
                     why = "We couldn't match your question to a synced document or extracted entity."
                     checked = "No linked document entities, no graph neighborhood, and no evidence snippets."
-                    nxt = "Sync a documents folder via `POST /v1/sync/documents`, or name a specific file/topic and try again."
+                    nxt = (
+                        "Sync a documents folder (such as `data/sample_pdfs`) via **Sync Documents Folder** "
+                        "or `POST /v1/sync/documents`, or name a synced filename and try again."
+                    )
                 else:
                     why = "We recognized a document reference in your question, but found no related synced details."
                     checked = (
                         f"Linked {linked_n} entit{'y' if linked_n == 1 else 'ies'}, "
                         "but 0 neighborhood nodes and 0 evidence snippets."
                     )
-                    nxt = "Re-sync your documents folder, then ask again about specific files, entities, or sections."
+                    nxt = (
+                        "Re-sync your documents folder (such as `data/sample_pdfs`) via **Sync Documents Folder**, "
+                        "then name a synced filename or topic and try again."
+                    )
             elif linked_n == 0:
                 why = (
                     "We couldn’t match your question to a synced GitHub repo, file, or commit."
@@ -558,6 +564,22 @@ class AskService:
             user_id=request.user_id or "",
         )
 
+        answer_text = res.answer
+        if res.mode == "chitchat":
+            answer_text = chitchat_reply(request.query)
+        elif (
+            active_pack == "documents"
+            and res.model_used is None
+            and answer_text.startswith("## Couldn't find enough context")
+        ):
+            answer_text = (
+                "## Couldn't find enough context\n\n"
+                "- **Why:** No matching synced documents, extracted entities, or high-relevance "
+                "document snippets were found even after query refinement.\n"
+                "- **Try next:** Sync a documents folder (such as `data/sample_pdfs`) via "
+                "**Sync Documents Folder** or `POST /v1/sync/documents`, or name a synced filename and try again."
+            )
+
         usage = usage_holder[-1] if usage_holder else LLMUsage()
         q_tokens = estimate_tokens(request.query)
         opt_tokens = res.optimized_context_tokens
@@ -566,7 +588,7 @@ class AskService:
         red_pct = round((saved / naive_tokens) * 100, 1) if naive_tokens > 0 else 0.0
 
         return AskResponse(
-            answer=res.answer,
+            answer=answer_text,
             citations=self._citations_from_evidence(
                 captured_chunks,
                 graph_nodes=(
